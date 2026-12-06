@@ -9,7 +9,12 @@ import (
 )
 
 type Querier interface {
+	CreateDelivery(ctx context.Context, arg CreateDeliveryParams) (int64, error)
+	CreateEmployee(ctx context.Context, arg CreateEmployeeParams) error
+	CreatePettyExpense(ctx context.Context, arg CreatePettyExpenseParams) error
 	CreateProduct(ctx context.Context, arg CreateProductParams) error
+	CreateSupplier(ctx context.Context, arg CreateSupplierParams) (int64, error)
+	CreateUser(ctx context.Context, arg CreateUserParams) (int64, error)
 	GetActiveAdvanceBalance(ctx context.Context) (float64, error)
 	GetActiveUser(ctx context.Context, id int64) (GetActiveUserRow, error)
 	GetInventoryUnits(ctx context.Context) (float64, error)

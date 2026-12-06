@@ -1161,7 +1161,9 @@ func (s *Server) employees(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]string{"error": "invalid request"})
 			return
 		}
-		_, err := s.db.Exec(r.Context(), `INSERT INTO employees(name,role,daily_rate) VALUES($1,$2,$3)`, body.Name, body.Role, body.DailyRate)
+		err := s.queries.CreateEmployee(r.Context(), dbgen.CreateEmployeeParams{
+			Name: body.Name, Role: body.Role, DailyRate: body.DailyRate,
+		})
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
@@ -1257,7 +1259,10 @@ func (s *Server) expenses(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 401, map[string]string{"error": "unauthorized"})
 			return
 		}
-		_, err := s.db.Exec(r.Context(), `INSERT INTO petty_expenses(location,amount,purpose,cashier_id) VALUES($1,$2,$3,$4)`, input.Location, input.Amount, input.Purpose, claims.UserID)
+		err := s.queries.CreatePettyExpense(r.Context(), dbgen.CreatePettyExpenseParams{
+			Location: input.Location, Amount: input.Amount, Purpose: input.Purpose,
+			CashierID: claims.UserID,
+		})
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
@@ -1303,8 +1308,9 @@ func (s *Server) users(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var id int64
-		err = s.db.QueryRow(r.Context(), `INSERT INTO users(name,username,password_hash,role) VALUES($1,$2,$3,$4) RETURNING id`,
-			input.Name, input.Username, string(hash), input.Role).Scan(&id)
+		id, err = s.queries.CreateUser(r.Context(), dbgen.CreateUserParams{
+			Name: input.Name, Username: input.Username, PasswordHash: string(hash), Role: input.Role,
+		})
 		if err != nil {
 			writeJSON(w, 400, map[string]string{"error": err.Error()})
 			return
@@ -1400,7 +1406,9 @@ func (s *Server) suppliers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var id int64
-		err := s.db.QueryRow(r.Context(), `INSERT INTO suppliers(name,contact) VALUES($1,$2) RETURNING id`, input.Name, input.Contact).Scan(&id)
+		id, err := s.queries.CreateSupplier(r.Context(), dbgen.CreateSupplierParams{
+			Name: input.Name, Contact: input.Contact,
+		})
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
@@ -1752,8 +1760,10 @@ func (s *Server) deliveries(w http.ResponseWriter, r *http.Request) {
 			status = "completed"
 		}
 		var id int64
-		err := s.db.QueryRow(r.Context(), `INSERT INTO deliveries(sale_id,customer_name,destination,driver_name,status,dispatched_at,confirmed_at,confirmed_by) VALUES($1,$2,$3,$4,$5,NOW(),CASE WHEN $5='completed' THEN NOW() ELSE NULL END,$6) RETURNING id`,
-			input.SaleID, input.CustomerName, input.Destination, input.DriverName, status, claims.UserID).Scan(&id)
+		id, err := s.queries.CreateDelivery(r.Context(), dbgen.CreateDeliveryParams{
+			SaleID: input.SaleID, CustomerName: input.CustomerName, Destination: input.Destination,
+			DriverName: input.DriverName, Status: status, ConfirmedBy: claims.UserID,
+		})
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
