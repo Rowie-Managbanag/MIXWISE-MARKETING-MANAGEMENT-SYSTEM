@@ -1,0 +1,413 @@
+import React, { useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import "./styles.css";
+
+const API = import.meta.env.VITE_API_URL || "http://localhost:8080";
+
+function api(path, options = {}) {
+  const token = localStorage.getItem("mixwise_token");
+  return fetch(`${API}${path}`, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...options.headers,
+    },
+  }).then(async (response) => {
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Request failed");
+    return data;
+  });
+}
+
+function Login({ onLogin }) {
+  const [username, setUsername] = useState("owner");
+  const [password, setPassword] = useState("owner123");
+  const [error, setError] = useState("");
+  const submit = async (event) => {
+    event.preventDefault();
+    setError("");
+    try {
+      const result = await api("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password }) });
+      localStorage.setItem("mixwise_token", result.token);
+      onLogin(result.user);
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+  return (
+    <main className="login-page">
+      <section className="login-card">
+        <div className="brand-mark">M</div>
+        <p className="eyebrow">Mixwise Marketing</p>
+        <h1>Sign in to your workspace</h1>
+        <form onSubmit={submit}>
+          <label>Username<input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" /></label>
+          <label>Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></label>
+          {error && <p className="error">{error}</p>}
+          <button type="submit">Sign in</button>
+        </form>
+        <small>Default owner account: owner / owner123</small>
+      </section>
+    </main>
+  );
+}
+
+function StatCard({ label, value, tone }) {
+  return <article className="stat-card"><span>{label}</span><strong className={tone}>{value}</strong></article>;
+}
+
+function Dashboard() {
+  const [stats, setStats] = useState(null);
+  useEffect(() => { api("/api/dashboard").then(setStats).catch(() => setStats(null)); }, []);
+  return (
+    <section>
+      <div className="page-heading"><div><p className="eyebrow">Overview</p><h1>Good day</h1></div></div>
+      <div className="stats-grid">
+        <StatCard label="Today's sales" value={stats ? `₱${Number(stats.today_sales).toLocaleString()}` : "—"} tone="green" />
+        <StatCard label="Monthly sales" value={stats ? `₱${Number(stats.month_sales).toLocaleString()}` : "—"} tone="blue" />
+        <StatCard label="Stock units" value={stats ? Number(stats.stock_units).toLocaleString() : "—"} tone="amber" />
+        <StatCard label="Cash advances" value={stats ? `₱${Number(stats.active_advances).toLocaleString()}` : "—"} tone="violet" />
+      </div>
+      <article className="panel"><h2>Getting started</h2><p>Create products and inventory first, then process sales or warehouse-to-store transfers.</p></article>
+    </section>
+  );
+}
+
+function Products() {
+  const [products, setProducts] = useState([]);
+  const [form, setForm] = useState({ name: "", category: "beverage", retail_price: "", wholesale_price: "", bottle_deposit: "", reorder_level: "" });
+  const [message, setMessage] = useState("");
+  const load = () => api("/api/products").then(setProducts).catch(() => setProducts([]));
+  useEffect(load, []);
+  const submit = async (event) => {
+    event.preventDefault();
+    try {
+      await api("/api/products", { method: "POST", body: JSON.stringify({
+        ...form,
+        retail_price: Number(form.retail_price),
+        wholesale_price: Number(form.wholesale_price),
+        bottle_deposit: Number(form.bottle_deposit),
+        reorder_level: Number(form.reorder_level),
+      }) });
+      setMessage("Product created.");
+      setForm({ name: "", category: "beverage", retail_price: "", wholesale_price: "", bottle_deposit: "", reorder_level: "" });
+      load();
+    } catch (err) { setMessage(err.message); }
+  };
+  return (
+    <section>
+      <div className="page-heading"><div><p className="eyebrow">Catalog</p><h1>Products</h1></div></div>
+      <div className="two-column">
+        <article className="panel">
+          <h2>Add product</h2>
+          <form className="grid-form" onSubmit={submit}>
+            <label>Product name<input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+            <label>Category<select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}><option value="beverage">Beverage</option><option value="sundry">Sundry</option></select></label>
+            <label>Retail price<input required type="number" step="0.01" value={form.retail_price} onChange={(e) => setForm({ ...form, retail_price: e.target.value })} /></label>
+            <label>Wholesale price<input required type="number" step="0.01" value={form.wholesale_price} onChange={(e) => setForm({ ...form, wholesale_price: e.target.value })} /></label>
+            <label>Bottle deposit<input type="number" step="0.01" value={form.bottle_deposit} onChange={(e) => setForm({ ...form, bottle_deposit: e.target.value })} /></label>
+            <label>Reorder level<input type="number" value={form.reorder_level} onChange={(e) => setForm({ ...form, reorder_level: e.target.value })} /></label>
+            <button type="submit">Save product</button>
+          </form>
+          {message && <p className="form-message">{message}</p>}
+        </article>
+        <article className="panel"><h2>Product list</h2><DataTable headers={["Name","Retail","Wholesale","Deposit"]} rows={products.map((p) => [p.name,`₱${p.retail_price}`,`₱${p.wholesale_price}`,`₱${p.bottle_deposit}`])} /></article>
+      </div>
+    </section>
+  );
+}
+
+function Inventory() {
+  const [items, setItems] = useState([]);
+  const [products, setProducts] = useState([]);
+  const [form, setForm] = useState({ product_id: "", quantity: "1" });
+  const [message, setMessage] = useState("");
+  const load = () => {
+    api("/api/inventory").then(setItems).catch(() => setItems([]));
+    api("/api/products").then(setProducts).catch(() => setProducts([]));
+  };
+  useEffect(load, []);
+  const transfer = async (event) => {
+    event.preventDefault();
+    try {
+      await api("/api/transfers", { method: "POST", body: JSON.stringify({ product_id: Number(form.product_id), quantity: Number(form.quantity) }) });
+      setMessage("Stock transferred to the store.");
+      load();
+    } catch (err) { setMessage(err.message); }
+  };
+  return (
+    <section>
+      <div className="page-heading"><div><p className="eyebrow">Warehouse & store</p><h1>Inventory</h1></div></div>
+      <div className="two-column">
+        <article className="panel"><h2>Transfer to store</h2><form className="grid-form" onSubmit={transfer}>
+          <label>Product<select required value={form.product_id} onChange={(e) => setForm({ ...form, product_id: e.target.value })}><option value="">Select product</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+          <label>Quantity<input type="number" min="1" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} /></label>
+          <button type="submit">Transfer stock</button>
+        </form>{message && <p className="form-message">{message}</p>}</article>
+        <article className="panel"><h2>Stock by location</h2><DataTable headers={["Location","Product","Quantity","Empty bottles","Reorder level"]} rows={items.map((i) => [i.location,i.product,i.quantity,i.empty_bottles,i.reorder_level])} /></article>
+      </div>
+    </section>
+  );
+}
+
+function Sales() {
+  const [sales, setSales] = useState([]);
+  const [products, setProducts] = useState([]);
+  const [form, setForm] = useState({ sale_type: "retail", location: "store", product_id: "", quantity: "1", returned_bottles: "0" });
+  const [message, setMessage] = useState("");
+  const load = () => { api("/api/sales").then(setSales).catch(() => setSales([])); api("/api/products").then(setProducts).catch(() => setProducts([])); };
+  useEffect(load, []);
+  const submit = async (event) => {
+    event.preventDefault();
+    try {
+      await api("/api/sales", { method: "POST", body: JSON.stringify({
+        sale_type: form.sale_type,
+        location: form.location,
+        paid: true,
+        items: [{ product_id: Number(form.product_id), quantity: Number(form.quantity), returned_bottles: Number(form.returned_bottles) }],
+      }) });
+      setMessage("Sale completed.");
+      load();
+    } catch (err) { setMessage(err.message); }
+  };
+  return (
+    <section>
+      <div className="page-heading"><div><p className="eyebrow">Transactions</p><h1>Sales</h1></div></div>
+      <div className="two-column">
+        <article className="panel"><h2>New sale</h2><form className="grid-form" onSubmit={submit}>
+          <label>Sale type<select value={form.sale_type} onChange={(e) => setForm({ ...form, sale_type: e.target.value })}><option value="retail">Retail</option><option value="wholesale">Wholesale</option></select></label>
+          <label>Location<select value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })}><option value="store">Store</option><option value="warehouse">Warehouse</option></select></label>
+          <label>Product<select required value={form.product_id} onChange={(e) => setForm({ ...form, product_id: e.target.value })}><option value="">Select product</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+          <label>Quantity<input required type="number" min="1" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} /></label>
+          <label>Returned bottles<input type="number" min="0" value={form.returned_bottles} onChange={(e) => setForm({ ...form, returned_bottles: e.target.value })} /></label>
+          <button type="submit">Complete sale</button>
+        </form>{message && <p className="form-message">{message}</p>}</article>
+        <article className="panel"><h2>Recent sales</h2><DataTable headers={["Type","Location","Total","Status"]} rows={sales.map((s) => [s.sale_type,s.location,`₱${Number(s.total).toLocaleString()}`,s.status])} /></article>
+      </div>
+    </section>
+  );
+}
+
+function Payroll() {
+  const [employees, setEmployees] = useState([]);
+  const [advances, setAdvances] = useState([]);
+  const [payouts, setPayouts] = useState([]);
+  const [employeeForm, setEmployeeForm] = useState({ name: "", role: "laborer", daily_rate: "" });
+  const [attendanceForm, setAttendanceForm] = useState({ employee_id: "", out: false, half_day: false });
+  const [advanceForm, setAdvanceForm] = useState({ employee_id: "", amount: "" });
+  const [payoutForm, setPayoutForm] = useState({ employee_id: "", gross_amount: "" });
+  const [message, setMessage] = useState("");
+  const load = () => {
+    api("/api/employees").then(setEmployees).catch(() => setEmployees([]));
+    api("/api/advances").then(setAdvances).catch(() => setAdvances([]));
+    api("/api/payroll").then(setPayouts).catch(() => setPayouts([]));
+  };
+  useEffect(load, []);
+  const submit = async (path, body, success) => {
+    try {
+      await api(path, { method: "POST", body: JSON.stringify(body) });
+      setMessage(success);
+      load();
+    } catch (err) { setMessage(err.message); }
+  };
+  return (
+    <section>
+      <div className="page-heading"><div><p className="eyebrow">Workforce</p><h1>Payroll</h1></div></div>
+      <div className="two-column">
+        <article className="panel"><h2>Add employee</h2><form className="grid-form" onSubmit={(e) => { e.preventDefault(); submit("/api/employees", { ...employeeForm, daily_rate: Number(employeeForm.daily_rate) }, "Employee created."); }}>
+          <label>Name<input required value={employeeForm.name} onChange={(e) => setEmployeeForm({ ...employeeForm, name: e.target.value })} /></label>
+          <label>Role<select value={employeeForm.role} onChange={(e) => setEmployeeForm({ ...employeeForm, role: e.target.value })}><option value="laborer">Laborer</option><option value="driver">Truck driver</option><option value="saleslady">Saleslady</option><option value="cashier">Cashier</option></select></label>
+          <label>Daily wage<input type="number" step="0.01" value={employeeForm.daily_rate} onChange={(e) => setEmployeeForm({ ...employeeForm, daily_rate: e.target.value })} /></label>
+          <button type="submit">Save employee</button>
+        </form></article>
+        <article className="panel"><h2>Employees</h2><DataTable headers={["Name","Role","Daily wage","Balance"]} rows={employees.map((e) => [e.name,e.role,`₱${e.daily_rate}`,`₱${e.wage_balance}`])} /></article>
+      </div>
+      <div className="two-column" style={{ marginTop: "16px" }}>
+        <article className="panel"><h2>Attendance</h2><form className="grid-form" onSubmit={(e) => { e.preventDefault(); submit("/api/attendance", { employee_id: Number(attendanceForm.employee_id), out: attendanceForm.out, half_day: attendanceForm.half_day }, "Attendance recorded."); }}>
+          <label>Employee<select required value={attendanceForm.employee_id} onChange={(e) => setAttendanceForm({ ...attendanceForm, employee_id: e.target.value })}><option value="">Select employee</option>{employees.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
+          <label>Record<select value={attendanceForm.out ? "out" : "in"} onChange={(e) => setAttendanceForm({ ...attendanceForm, out: e.target.value === "out" })}><option value="in">Time in</option><option value="out">Time out</option></select></label>
+          <label><input type="checkbox" checked={attendanceForm.half_day} onChange={(e) => setAttendanceForm({ ...attendanceForm, half_day: e.target.checked })} /> Half day</label>
+          <button type="submit">Save attendance</button>
+        </form></article>
+        <article className="panel"><h2>Cash advance</h2><form className="grid-form" onSubmit={(e) => { e.preventDefault(); submit("/api/advances", { employee_id: Number(advanceForm.employee_id), amount: Number(advanceForm.amount) }, "Cash advance recorded."); }}>
+          <label>Employee<select required value={advanceForm.employee_id} onChange={(e) => setAdvanceForm({ ...advanceForm, employee_id: e.target.value })}><option value="">Select employee</option>{employees.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
+          <label>Amount<input type="number" step="0.01" value={advanceForm.amount} onChange={(e) => setAdvanceForm({ ...advanceForm, amount: e.target.value })} /></label>
+          <button type="submit">Record advance</button>
+        </form></article>
+      </div>
+      <div className="two-column" style={{ marginTop: "16px" }}>
+        <article className="panel"><h2>Disburse salary</h2><form className="grid-form" onSubmit={(e) => { e.preventDefault(); submit("/api/payroll", { employee_id: Number(payoutForm.employee_id), gross_amount: Number(payoutForm.gross_amount) }, "Salary payout disbursed."); }}>
+          <label>Employee<select required value={payoutForm.employee_id} onChange={(e) => setPayoutForm({ ...payoutForm, employee_id: e.target.value })}><option value="">Select employee</option>{employees.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
+          <label>Gross wage<input type="number" step="0.01" value={payoutForm.gross_amount} onChange={(e) => setPayoutForm({ ...payoutForm, gross_amount: e.target.value })} /></label>
+          <button type="submit">Disburse payout</button>
+        </form></article>
+        <article className="panel"><h2>Recent payouts</h2><DataTable headers={["Employee","Gross","Deductions","Net"]} rows={payouts.map((p) => [p.employee,`₱${p.gross_amount}`,`₱${p.advance_deduction}`,`₱${p.net_amount}`])} /></article>
+      </div>
+      {message && <p className="form-message" style={{ margin: "16px 0" }}>{message}</p>}
+    </section>
+  );
+}
+
+function Operations() {
+  const [tab, setTab] = useState("customers");
+  const [data, setData] = useState([]);
+  const [products, setProducts] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
+  const [form, setForm] = useState({});
+  const [message, setMessage] = useState("");
+  const endpoints = { customers: "/api/customers", suppliers: "/api/suppliers", purchases: "/api/purchases", returns: "/api/bottle-returns", damaged: "/api/damaged-stock", deliveries: "/api/deliveries", shifts: "/api/shifts", expenses: "/api/expenses" };
+  const load = () => {
+    api(endpoints[tab]).then(setData).catch(() => setData([]));
+    api("/api/products").then(setProducts).catch(() => setProducts([]));
+    api("/api/suppliers").then(setSuppliers).catch(() => setSuppliers([]));
+  };
+  useEffect(load, [tab]);
+  const submit = async (event) => {
+    event.preventDefault();
+    let body = form;
+    if (tab === "purchases") body = { supplier_id: Number(form.supplier_id), receipt_reference: form.receipt_reference, items: [{ product_id: Number(form.product_id), counted_quantity: Number(form.quantity), damaged_quantity: Number(form.damaged_quantity || 0), unit_cost: Number(form.unit_cost) }] };
+    if (tab === "damaged") body = { location: form.location || "warehouse", product_id: Number(form.product_id), quantity: Number(form.quantity), reason: form.reason, unit_cost: Number(form.unit_cost) };
+    if (tab === "returns") body = { location: form.location || "store", quantity: Number(form.quantity), refund_per_bottle: Number(form.refund_per_bottle), receipt_reference: form.receipt_reference };
+    if (tab === "deliveries") body = { sale_id: Number(form.sale_id || 0), customer_name: form.customer_name, destination: form.destination, driver_name: form.driver_name, confirm: form.confirm === true };
+    if (tab === "shifts") body = { location: form.location || "store", actual_cash: Number(form.actual_cash), inventory_mismatch: Number(form.inventory_mismatch || 0) };
+    if (tab === "expenses") body = { location: form.location || "store", purpose: form.purpose, amount: Number(form.amount) };
+    try {
+      await api(endpoints[tab], { method: "POST", body: JSON.stringify(body) });
+      setMessage("Record saved.");
+      setForm({});
+      load();
+    } catch (err) { setMessage(err.message); }
+  };
+  const tabs = [["customers","Customers"],["suppliers","Suppliers"],["purchases","Stock-in"],["returns","Bottle refunds"],["damaged","Damaged"],["deliveries","Deliveries"],["shifts","Shift close"],["expenses","Petty cash"]];
+  const headers = {
+    customers: ["Name","Phone","Suki discount"], suppliers: ["Name","Contact"], purchases: ["Supplier","Reference","Status","Cost"],
+    returns: ["Location","Quantity","Refund","Receipt"], damaged: ["Location","Product","Quantity","Cost"], deliveries: ["Customer","Destination","Driver","Status"],
+    shifts: ["Location","Expected","Actual","Status","Discrepancy"], expenses: ["Location","Purpose","Amount"]
+  };
+  const rows = data.map((d) => {
+    if (tab === "customers") return [d.name,d.phone,`${d.suki_discount}%`];
+    if (tab === "suppliers") return [d.name,d.contact];
+    if (tab === "purchases") return [d.supplier,d.receipt_reference,d.status,`₱${d.total_cost}`];
+    if (tab === "returns") return [d.location,d.quantity,`₱${d.refund_amount}`,d.receipt_reference];
+    if (tab === "damaged") return [d.location,d.product,d.quantity,`₱${d.absorbed_cost}`];
+    if (tab === "deliveries") return [d.customer_name,d.destination,d.driver_name,d.status];
+    if (tab === "shifts") return [d.location,`₱${d.expected_cash}`,`₱${d.actual_cash}`,d.status,`₱${d.cash_discrepancy}`];
+    return [d.location,d.purpose,`₱${d.amount}`];
+  });
+  const input = (name, label, type = "text", options = null) => (
+    <label>{label}{options ? <select value={form[name] || ""} onChange={(e) => setForm({ ...form, [name]: e.target.value })}><option value="">Select</option>{options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select> : <input type={type} value={form[name] || ""} onChange={(e) => setForm({ ...form, [name]: e.target.value })} />}</label>
+  );
+  return (
+    <section>
+      <div className="page-heading"><div><p className="eyebrow">Operations</p><h1>{tabs.find((t) => t[0] === tab)?.[1]}</h1></div></div>
+      <div className="operation-tabs">{tabs.map(([id,label]) => <button key={id} className={tab === id ? "active" : ""} onClick={() => { setTab(id); setForm({}); setMessage(""); }}>{label}</button>)}</div>
+      <div className="two-column" style={{ marginTop: "16px" }}>
+        <article className="panel"><h2>New record</h2><form className="grid-form" onSubmit={submit}>
+          {tab === "customers" && <>{input("name","Customer name")}{input("phone","Phone")}{input("suki_discount","Suki discount %","number")}</>}
+          {tab === "suppliers" && <>{input("name","Supplier name")}{input("contact","Contact")}</>}
+          {tab === "purchases" && <>{input("supplier_id","Supplier","text",suppliers.map((s) => ({ value: s.id, label: s.name })))}{input("receipt_reference","Receipt reference")}{input("product_id","Product","text",products.map((p) => ({ value: p.id, label: p.name })))}{input("quantity","Counted quantity","number")}{input("damaged_quantity","Damaged quantity","number")}{input("unit_cost","Unit cost","number")}</>}
+          {tab === "returns" && <>{input("location","Location","text",[["store","store"],["warehouse","warehouse"]].map(([value,label]) => ({ value,label })))}{input("quantity","Bottle quantity","number")}{input("refund_per_bottle","Refund per bottle","number")}{input("receipt_reference","Receipt reference")}</>}
+          {tab === "damaged" && <>{input("location","Location","text",[["warehouse","warehouse"],["store","store"]].map(([value,label]) => ({ value,label })))}{input("product_id","Product","text",products.map((p) => ({ value: p.id, label: p.name })))}{input("quantity","Quantity","number")}{input("reason","Reason")}{input("unit_cost","Unit cost","number")}</>}
+          {tab === "deliveries" && <>{input("customer_name","Customer")}{input("destination","Destination")}{input("driver_name","Driver")}{input("sale_id","Sale ID","number")}<label><input type="checkbox" checked={form.confirm === true} onChange={(e) => setForm({ ...form, confirm: e.target.checked })} /> Confirm completed</label></>}
+          {tab === "shifts" && <>{input("location","Location","text",[["store","store"],["warehouse","warehouse"]].map(([value,label]) => ({ value,label })))}{input("actual_cash","Physical cash","number")}{input("inventory_mismatch","Inventory mismatch","number")}</>}
+          {tab === "expenses" && <>{input("location","Location","text",[["store","store"],["warehouse","warehouse"]].map(([value,label]) => ({ value,label })))}{input("purpose","Purpose")}{input("amount","Amount","number")}</>}
+          <button type="submit">Save record</button>
+        </form>{message && <p className="form-message">{message}</p>}</article>
+        <article className="panel"><h2>Records</h2><DataTable headers={headers[tab]} rows={rows} /></article>
+      </div>
+    </section>
+  );
+}
+
+function Reports() {
+  const [report, setReport] = useState(null);
+  useEffect(() => api("/api/reports").then(setReport).catch(() => setReport(null)), []);
+  return (
+    <section><div className="page-heading"><div><p className="eyebrow">Reports</p><h1>Owner reports</h1></div></div>
+      <div className="stats-grid">
+        <StatCard label="Daily sales" value={report ? `₱${Number(report.daily_sales).toLocaleString()}` : "—"} tone="green" />
+        <StatCard label="Monthly sales" value={report ? `₱${Number(report.monthly_sales).toLocaleString()}` : "—"} tone="blue" />
+        <StatCard label="Purchase cost" value={report ? `₱${Number(report.monthly_purchase_cost).toLocaleString()}` : "—"} tone="amber" />
+        <StatCard label="Estimated profit" value={report ? `₱${Number(report.estimated_profit).toLocaleString()}` : "—"} tone="violet" />
+      </div>
+      <article className="panel"><h2>Product movement</h2><DataTable headers={["Product","Units sold"]} rows={(report?.product_movement || []).map((m) => [m.product,m.units_sold])} /></article>
+    </section>
+  );
+}
+
+function UserManagement() {
+  const [users, setUsers] = useState([]);
+  const [form, setForm] = useState({ name: "", username: "", password: "", role: "store_cashier" });
+  const [message, setMessage] = useState("");
+  const load = () => api("/api/users").then(setUsers).catch(() => setUsers([]));
+  useEffect(load, []);
+  const create = async (event) => {
+    event.preventDefault();
+    try { await api("/api/users", { method: "POST", body: JSON.stringify(form) }); setMessage("Account created."); setForm({ name: "", username: "", password: "", role: "store_cashier" }); load(); } catch (err) { setMessage(err.message); }
+  };
+  const updateStatus = async (id, active) => {
+    await api("/api/users", { method: "PUT", body: JSON.stringify({ id, active }) });
+    load();
+  };
+  return (
+    <section><div className="page-heading"><div><p className="eyebrow">Administration</p><h1>User accounts</h1></div></div>
+      <div className="two-column"><article className="panel"><h2>Create account</h2><form className="grid-form" onSubmit={create}>
+        <label>Name<input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+        <label>Username<input required value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} /></label>
+        <label>Password<input required type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></label>
+        <label>Role<select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}><option value="owner">Owner</option><option value="warehouse_cashier">Warehouse cashier</option><option value="store_cashier">Store cashier</option></select></label>
+        <button type="submit">Create account</button>
+      </form>{message && <p className="form-message">{message}</p>}</article>
+      <article className="panel"><h2>Accounts</h2><DataTable headers={["Name","Username","Role","Status"]} rows={users.map((u) => [u.name,u.username,u.role,u.active ? <button onClick={() => updateStatus(u.id,false)}>Deactivate</button> : <button onClick={() => updateStatus(u.id,true)}>Activate</button>])} /></article></div>
+    </section>
+  );
+}
+
+function DataTable({ headers, rows }) {
+  if (!rows.length) return <p className="empty">No records yet.</p>;
+  return <div className="table-wrap"><table><thead><tr>{headers.map((h) => <th key={h}>{h}</th>)}</tr></thead><tbody>{rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>)}</tbody></table></div>;
+}
+
+const navItems = [
+  ["dashboard","Overview"],["sales","Sales"],["inventory","Inventory"],["products","Products"],
+  ["operations","Operations"],["payroll","Payroll"],["reports","Reports"],["users","User accounts"]
+];
+
+function App() {
+  const [user, setUser] = useState(null);
+  const [page, setPage] = useState("dashboard");
+  useEffect(() => {
+    if (localStorage.getItem("mixwise_token")) api("/api/me").then(setUser).catch(() => localStorage.removeItem("mixwise_token"));
+  }, []);
+  if (!user) return <Login onLogin={setUser} />;
+  const logout = () => { localStorage.removeItem("mixwise_token"); setUser(null); };
+  const visibleNav = navItems.filter(([id]) => {
+    if (user.role === "owner") return true;
+    if (user.role === "warehouse_cashier") return ["dashboard","sales","inventory","products","operations","payroll"].includes(id);
+    if (user.role === "store_cashier") return ["dashboard","sales","inventory","operations","payroll"].includes(id);
+    return id === "dashboard";
+  });
+  return (
+    <div className="app-shell">
+      <aside>
+        <div className="sidebar-brand"><div className="brand-mark small">M</div><div><strong>Mixwise</strong><span>Marketing</span></div></div>
+        <nav>{visibleNav.map(([id,label]) => <button key={id} className={page === id ? "active" : ""} onClick={() => setPage(id)}>{label}</button>)}</nav>
+        <button className="logout" onClick={logout}>Sign out</button>
+      </aside>
+      <main className="content">
+        <header className="topbar"><span>{user.role.replace("_"," ").replace("_"," ")}</span><div className="avatar">{user.name.charAt(0)}</div></header>
+        {page === "dashboard" && <Dashboard />}
+        {page === "sales" && <Sales />}
+        {page === "inventory" && <Inventory />}
+        {page === "products" && <Products />}
+        {page === "operations" && <Operations />}
+        {page === "payroll" && <Payroll />}
+        {page === "reports" && <Reports />}
+        {page === "users" && <UserManagement />}
+      </main>
+    </div>
+  );
+}
+
+createRoot(document.getElementById("root")).render(<App />);

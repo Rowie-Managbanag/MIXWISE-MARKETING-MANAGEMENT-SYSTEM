@@ -1,0 +1,1241 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/bcrypt"
+)
+
+type Server struct {
+	db     *pgxpool.Pool
+	secret []byte
+}
+
+type User struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Username string `json:"username"`
+	Role     string `json:"role"`
+}
+
+type Claims struct {
+	UserID int64  `json:"user_id"`
+	Role   string `json:"role"`
+	jwt.RegisteredClaims
+}
+
+func main() {
+	databaseURL := env("DATABASE_URL", "postgres://mixwise:mixwise@localhost:5432/mixwise?sslmode=disable")
+	db, err := pgxpool.New(context.Background(), databaseURL)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+
+	for i := 0; i < 20; i++ {
+		if err := db.Ping(context.Background()); err == nil {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+
+	s := &Server{db: db, secret: []byte(env("JWT_SECRET", "development-secret"))}
+	s.ensureOwner()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/health", s.cors(s.health))
+	mux.HandleFunc("/api/auth/login", s.cors(s.login))
+	mux.HandleFunc("/api/me", s.cors(s.requireAuth(s.me)))
+	mux.HandleFunc("/api/dashboard", s.cors(s.requireAuth(s.dashboard)))
+	mux.HandleFunc("/api/products", s.cors(s.requireAuth(s.products)))
+	mux.HandleFunc("/api/inventory", s.cors(s.requireAuth(s.inventory)))
+	mux.HandleFunc("/api/sales", s.cors(s.requireAuth(s.sales)))
+	mux.HandleFunc("/api/transfers", s.cors(s.requireAuth(s.transfers)))
+	mux.HandleFunc("/api/employees", s.cors(s.requireAuth(s.employees)))
+	mux.HandleFunc("/api/attendance", s.cors(s.requireAuth(s.attendance)))
+	mux.HandleFunc("/api/expenses", s.cors(s.requireAuth(s.expenses)))
+	mux.HandleFunc("/api/users", s.cors(s.requireAuth(s.requireRole("owner", s.users))))
+	mux.HandleFunc("/api/customers", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.customers))))
+	mux.HandleFunc("/api/suppliers", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.suppliers))))
+	mux.HandleFunc("/api/purchases", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.purchases))))
+	mux.HandleFunc("/api/bottle-returns", s.cors(s.requireAuth(s.bottleReturns)))
+	mux.HandleFunc("/api/damaged-stock", s.cors(s.requireAuth(s.damagedStock)))
+	mux.HandleFunc("/api/deliveries", s.cors(s.requireAuth(s.deliveries)))
+	mux.HandleFunc("/api/shifts", s.cors(s.requireAuth(s.shifts)))
+	mux.HandleFunc("/api/advances", s.cors(s.requireAuth(s.advances)))
+	mux.HandleFunc("/api/payroll", s.cors(s.requireAuth(s.payroll)))
+	mux.HandleFunc("/api/reports", s.cors(s.requireAuth(s.requireRole("owner", s.reports))))
+
+	port := env("PORT", "8080")
+	log.Printf("Mixwise API listening on :%s", port)
+	log.Fatal(http.ListenAndServe(":"+port, mux))
+}
+
+func env(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func (s *Server) ensureOwner() {
+	hash, _ := bcrypt.GenerateFromPassword([]byte("owner123"), bcrypt.DefaultCost)
+	_, err := s.db.Exec(context.Background(), `
+		INSERT INTO users (name, username, password_hash, role)
+		VALUES ('System Owner', 'owner', $1, 'owner')
+		ON CONFLICT (username) DO UPDATE SET password_hash = EXCLUDED.password_hash
+	`, string(hash))
+	if err != nil {
+		log.Printf("could not ensure owner account: %v", err)
+	}
+}
+
+func (s *Server) cors(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", env("FRONTEND_URL", "*"))
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next(w, r)
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	var input struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+		return
+	}
+
+	var user User
+	var hash string
+	err := s.db.QueryRow(r.Context(), `SELECT id, name, username, role, password_hash FROM users WHERE username=$1 AND active=true`, input.Username).
+		Scan(&user.ID, &user.Name, &user.Username, &user.Role, &hash)
+	if err != nil || bcrypt.CompareHashAndPassword([]byte(hash), []byte(input.Password)) != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid username or password"})
+		return
+	}
+
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, Claims{
+		UserID: user.ID,
+		Role:   user.Role,
+		RegisteredClaims: jwt.RegisteredClaims{
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(12 * time.Hour)),
+		},
+	})
+	signed, err := token.SignedString(s.secret)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not create token"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"token": signed, "user": user})
+}
+
+func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		if len(auth) < 8 || auth[:7] != "Bearer " {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		token, err := jwt.ParseWithClaims(auth[7:], &Claims{}, func(token *jwt.Token) (any, error) {
+			if token.Method != jwt.SigningMethodHS256 {
+				return nil, fmt.Errorf("unexpected signing method")
+			}
+			return s.secret, nil
+		})
+		if err != nil || !token.Valid {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) requireRole(roles string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		claims, ok := claimsFromRequest(r, s.secret)
+		if !ok {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		if claims.Role != roles {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "insufficient role"})
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) audit(r *http.Request, action, entityType string, entityID int64, details string) {
+	claims, ok := claimsFromRequest(r, s.secret)
+	if !ok {
+		return
+	}
+	_, _ = s.db.Exec(r.Context(), `INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details) VALUES($1,$2,$3,$4,$5)`,
+		claims.UserID, action, entityType, entityID, details)
+}
+
+func (s *Server) me(w http.ResponseWriter, r *http.Request) {
+	claims, ok := claimsFromRequest(r, s.secret)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	var user User
+	err := s.db.QueryRow(r.Context(), `SELECT id,name,username,role FROM users WHERE id=$1 AND active=true`, claims.UserID).
+		Scan(&user.ID, &user.Name, &user.Username, &user.Role)
+	if err != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	writeJSON(w, http.StatusOK, user)
+}
+
+func claimsFromRequest(r *http.Request, secret []byte) (*Claims, bool) {
+	auth := r.Header.Get("Authorization")
+	if len(auth) < 8 {
+		return nil, false
+	}
+	token, err := jwt.ParseWithClaims(auth[7:], &Claims{}, func(token *jwt.Token) (any, error) { return secret, nil })
+	if err != nil || !token.Valid {
+		return nil, false
+	}
+	claims, ok := token.Claims.(*Claims)
+	return claims, ok
+}
+
+func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	var todaySales, monthSales, stockUnits, advanceTotal float64
+	_ = s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(total),0) FROM sales WHERE created_at::date=CURRENT_DATE`).Scan(&todaySales)
+	_ = s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(total),0) FROM sales WHERE date_trunc('month',created_at)=date_trunc('month',CURRENT_DATE)`).Scan(&monthSales)
+	_ = s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(quantity),0) FROM inventory`).Scan(&stockUnits)
+	_ = s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(amount),0) FROM advances WHERE status='approved'`).Scan(&advanceTotal)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"today_sales": todaySales, "month_sales": monthSales,
+		"stock_units": stockUnits, "active_advances": advanceTotal,
+	})
+}
+
+func (s *Server) products(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		rows, err := s.db.Query(r.Context(), `SELECT id,name,category,retail_price,wholesale_price,bottle_deposit,reorder_level FROM products WHERE active=true ORDER BY name`)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		defer rows.Close()
+		items := []map[string]any{}
+		for rows.Next() {
+			var id, reorder int
+			var name, category string
+			var retail, wholesale, deposit float64
+			if err := rows.Scan(&id, &name, &category, &retail, &wholesale, &deposit, &reorder); err == nil {
+				items = append(items, map[string]any{"id": id, "name": name, "category": category, "retail_price": retail, "wholesale_price": wholesale, "bottle_deposit": deposit, "reorder_level": reorder})
+			}
+		}
+		writeJSON(w, 200, items)
+		return
+	}
+	if r.Method == http.MethodPost {
+		var p struct {
+			Name, Category                             string
+			RetailPrice, WholesalePrice, BottleDeposit float64
+			ReorderLevel                               int
+		}
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "invalid request"})
+			return
+		}
+		_, err := s.db.Exec(r.Context(), `INSERT INTO products(name,category,retail_price,wholesale_price,bottle_deposit,reorder_level) VALUES($1,$2,$3,$4,$5,$6)`, p.Name, p.Category, p.RetailPrice, p.WholesalePrice, p.BottleDeposit, p.ReorderLevel)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 201, map[string]string{"message": "product created"})
+		return
+	}
+	if r.Method == http.MethodPut {
+		var p struct {
+			ID             int64   `json:"id"`
+			RetailPrice    float64 `json:"retail_price"`
+			WholesalePrice float64 `json:"wholesale_price"`
+			BottleDeposit  float64 `json:"bottle_deposit"`
+			ReorderLevel   int     `json:"reorder_level"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "invalid request"})
+			return
+		}
+		_, err := s.db.Exec(r.Context(), `UPDATE products SET retail_price=$1,wholesale_price=$2,bottle_deposit=$3,reorder_level=$4 WHERE id=$5`,
+			p.RetailPrice, p.WholesalePrice, p.BottleDeposit, p.ReorderLevel, p.ID)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		s.audit(r, "updated", "product", p.ID, "selling prices or deposit updated")
+		writeJSON(w, 200, map[string]string{"message": "product updated"})
+		return
+	}
+	writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+}
+
+func (s *Server) inventory(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+		return
+	}
+	rows, err := s.db.Query(r.Context(), `SELECT i.location,p.name,i.quantity,i.empty_bottles,p.reorder_level FROM inventory i JOIN products p ON p.id=i.product_id ORDER BY i.location,p.name`)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	defer rows.Close()
+	items := []map[string]any{}
+	for rows.Next() {
+		var location, name string
+		var quantity, empty, reorder int
+		if err := rows.Scan(&location, &name, &quantity, &empty, &reorder); err == nil {
+			items = append(items, map[string]any{"location": location, "product": name, "quantity": quantity, "empty_bottles": empty, "reorder_level": reorder})
+		}
+	}
+	writeJSON(w, 200, items)
+}
+
+func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		rows, err := s.db.Query(r.Context(), `SELECT id,sale_type,location,subtotal,discount,bottle_deposit,total,status,created_at FROM sales ORDER BY created_at DESC LIMIT 100`)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		defer rows.Close()
+		items := []map[string]any{}
+		for rows.Next() {
+			var id int64
+			var saleType, location, status string
+			var subtotal, discount, deposit, total float64
+			var created time.Time
+			if err := rows.Scan(&id, &saleType, &location, &subtotal, &discount, &deposit, &total, &status, &created); err == nil {
+				items = append(items, map[string]any{"id": id, "sale_type": saleType, "location": location, "subtotal": subtotal, "discount": discount, "bottle_deposit": deposit, "total": total, "status": status, "created_at": created})
+			}
+		}
+		writeJSON(w, 200, items)
+		return
+	}
+	if r.Method == http.MethodPost {
+		var input struct {
+			SaleType   string `json:"sale_type"`
+			Location   string `json:"location"`
+			CustomerID *int64 `json:"customer_id"`
+			Items      []struct {
+				ProductID       int64 `json:"product_id"`
+				Quantity        int   `json:"quantity"`
+				ReturnedBottles int   `json:"returned_bottles"`
+			} `json:"items"`
+			Paid bool `json:"paid"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || len(input.Items) == 0 || !input.Paid {
+			writeJSON(w, 400, map[string]string{"error": "sale requires items and completed payment"})
+			return
+		}
+		if input.SaleType != "retail" && input.SaleType != "wholesale" {
+			writeJSON(w, 400, map[string]string{"error": "invalid sale type"})
+			return
+		}
+		claims, ok := claimsFromRequest(r, s.secret)
+		if !ok {
+			writeJSON(w, 401, map[string]string{"error": "unauthorized"})
+			return
+		}
+
+		tx, err := s.db.Begin(r.Context())
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		defer tx.Rollback(r.Context())
+		var subtotal, discount, bottleDeposit float64
+		type saleItem struct {
+			id       int64
+			quantity int
+			price    float64
+			returned int
+		}
+		items := make([]saleItem, 0, len(input.Items))
+		for _, item := range input.Items {
+			var stock, available int
+			var price, deposit float64
+			if input.Location == "store" {
+				err = tx.QueryRow(r.Context(), `SELECT i.quantity,p.retail_price,p.bottle_deposit FROM inventory i JOIN products p ON p.id=i.product_id WHERE i.location='store' AND i.product_id=$1`, item.ProductID).Scan(&stock, &price, &deposit)
+			} else {
+				err = tx.QueryRow(r.Context(), `SELECT i.quantity,p.wholesale_price,p.bottle_deposit FROM inventory i JOIN products p ON p.id=i.product_id WHERE i.location='warehouse' AND i.product_id=$1`, item.ProductID).Scan(&stock, &price, &deposit)
+			}
+			if err != nil {
+				writeJSON(w, 400, map[string]string{"error": "product or stock location not found"})
+				return
+			}
+			if item.Quantity > stock {
+				writeJSON(w, 400, map[string]string{"error": "requested quantity exceeds available stock"})
+				return
+			}
+			line := price * float64(item.Quantity)
+			subtotal += line
+			if input.SaleType == "wholesale" && input.CustomerID != nil {
+				var sukiDiscount float64
+				if err := tx.QueryRow(r.Context(), `SELECT suki_discount FROM customers WHERE id=$1 AND active=true`, *input.CustomerID).Scan(&sukiDiscount); err == nil {
+					discount += line * sukiDiscount / 100
+				}
+			}
+			bottleDeposit += deposit * float64(item.Quantity-item.ReturnedBottles)
+			available = stock - item.Quantity
+			if _, err = tx.Exec(r.Context(), `UPDATE inventory SET quantity=$1,empty_bottles=empty_bottles+$2 WHERE location=$3 AND product_id=$4`, available, item.ReturnedBottles, input.Location, item.ProductID); err != nil {
+				writeJSON(w, 500, map[string]string{"error": err.Error()})
+				return
+			}
+			items = append(items, saleItem{id: item.ProductID, quantity: item.Quantity, price: price, returned: item.ReturnedBottles})
+		}
+		total := subtotal - discount + bottleDeposit
+		var saleID int64
+		err = tx.QueryRow(r.Context(), `INSERT INTO sales(sale_type,location,customer_id,cashier_id,subtotal,discount,bottle_deposit,total,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'completed') RETURNING id`, input.SaleType, input.Location, input.CustomerID, claims.UserID, subtotal, discount, bottleDeposit, total).Scan(&saleID)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		for _, item := range items {
+			_, err = tx.Exec(r.Context(), `INSERT INTO sale_items(sale_id,product_id,quantity,unit_price,line_total,returned_bottles) VALUES($1,$2,$3,$4,$5,$6)`, saleID, item.id, item.quantity, item.price, item.price*float64(item.quantity), item.returned)
+			if err != nil {
+				writeJSON(w, 500, map[string]string{"error": err.Error()})
+				return
+			}
+		}
+		if err = tx.Commit(r.Context()); err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 201, map[string]any{"id": saleID, "subtotal": subtotal, "discount": discount, "bottle_deposit": bottleDeposit, "total": total})
+		return
+	}
+	writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+}
+
+func (s *Server) transfers(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+		return
+	}
+	var input struct {
+		ProductID int64 `json:"product_id"`
+		Quantity  int   `json:"quantity"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Quantity <= 0 {
+		writeJSON(w, 400, map[string]string{"error": "invalid transfer"})
+		return
+	}
+	tx, err := s.db.Begin(r.Context())
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	defer tx.Rollback(r.Context())
+	var warehouseQty int
+	if err := tx.QueryRow(r.Context(), `SELECT quantity FROM inventory WHERE location='warehouse' AND product_id=$1`, input.ProductID).Scan(&warehouseQty); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "warehouse stock not found"})
+		return
+	}
+	if warehouseQty < input.Quantity {
+		writeJSON(w, 400, map[string]string{"error": "insufficient warehouse stock"})
+		return
+	}
+	if _, err = tx.Exec(r.Context(), `UPDATE inventory SET quantity=quantity-$1 WHERE location='warehouse' AND product_id=$2`, input.Quantity, input.ProductID); err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	_, err = tx.Exec(r.Context(), `INSERT INTO inventory(location,product_id,quantity,empty_bottles) VALUES('store',$1,$2,0) ON CONFLICT(location,product_id) DO UPDATE SET quantity=inventory.quantity+EXCLUDED.quantity`, input.ProductID, input.Quantity)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, 201, map[string]string{"message": "stock transfer completed"})
+}
+
+func (s *Server) employees(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		rows, err := s.db.Query(r.Context(), `SELECT id,name,role,daily_rate,wage_balance,active FROM employees ORDER BY name`)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		defer rows.Close()
+		items := []map[string]any{}
+		for rows.Next() {
+			var id int64
+			var name, role string
+			var rate, balance float64
+			var active bool
+			if err := rows.Scan(&id, &name, &role, &rate, &balance, &active); err == nil {
+				items = append(items, map[string]any{"id": id, "name": name, "role": role, "daily_rate": rate, "wage_balance": balance, "active": active})
+			}
+		}
+		writeJSON(w, 200, items)
+		return
+	}
+	if r.Method == http.MethodPost {
+		var body struct {
+			Name      string  `json:"name"`
+			Role      string  `json:"role"`
+			DailyRate float64 `json:"daily_rate"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "invalid request"})
+			return
+		}
+		_, err := s.db.Exec(r.Context(), `INSERT INTO employees(name,role,daily_rate) VALUES($1,$2,$3)`, body.Name, body.Role, body.DailyRate)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 201, map[string]string{"message": "employee created"})
+		return
+	}
+	writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+}
+
+func (s *Server) attendance(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+		return
+	}
+	var input struct {
+		EmployeeID int64 `json:"employee_id"`
+		HalfDay    bool  `json:"half_day"`
+		Out        bool  `json:"out"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "invalid request"})
+		return
+	}
+	if input.Out {
+		_, err := s.db.Exec(r.Context(), `UPDATE attendance SET time_out=NOW(),half_day=$1 WHERE employee_id=$2 AND work_date=CURRENT_DATE`, input.HalfDay, input.EmployeeID)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+	} else {
+		_, err := s.db.Exec(r.Context(), `INSERT INTO attendance(employee_id,work_date,time_in) VALUES($1,CURRENT_DATE,NOW()) ON CONFLICT(employee_id,work_date) DO UPDATE SET time_in=COALESCE(attendance.time_in,EXCLUDED.time_in)`, input.EmployeeID)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	writeJSON(w, 200, map[string]string{"message": "attendance recorded"})
+}
+
+func (s *Server) expenses(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		rows, err := s.db.Query(r.Context(), `SELECT id,location,amount,purpose,created_at FROM petty_expenses ORDER BY created_at DESC LIMIT 100`)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		defer rows.Close()
+		items := []map[string]any{}
+		for rows.Next() {
+			var id int64
+			var location, purpose string
+			var amount float64
+			var created time.Time
+			if err := rows.Scan(&id, &location, &amount, &purpose, &created); err == nil {
+				items = append(items, map[string]any{"id": id, "location": location, "amount": amount, "purpose": purpose, "created_at": created})
+			}
+		}
+		writeJSON(w, 200, items)
+		return
+	}
+	if r.Method == http.MethodPost {
+		var input struct {
+			Location string  `json:"location"`
+			Purpose  string  `json:"purpose"`
+			Amount   float64 `json:"amount"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Amount <= 0 {
+			writeJSON(w, 400, map[string]string{"error": "invalid expense"})
+			return
+		}
+		claims, ok := claimsFromRequest(r, s.secret)
+		if !ok {
+			writeJSON(w, 401, map[string]string{"error": "unauthorized"})
+			return
+		}
+		_, err := s.db.Exec(r.Context(), `INSERT INTO petty_expenses(location,amount,purpose,cashier_id) VALUES($1,$2,$3,$4)`, input.Location, input.Amount, input.Purpose, claims.UserID)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 201, map[string]string{"message": "expense recorded"})
+		return
+	}
+	writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+}
+
+func (s *Server) users(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		rows, err := s.db.Query(r.Context(), `SELECT id,name,username,role,active FROM users ORDER BY name`)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		defer rows.Close()
+		items := []map[string]any{}
+		for rows.Next() {
+			var id int64
+			var name, username, role string
+			var active bool
+			if err := rows.Scan(&id, &name, &username, &role, &active); err == nil {
+				items = append(items, map[string]any{"id": id, "name": name, "username": username, "role": role, "active": active})
+			}
+		}
+		writeJSON(w, 200, items)
+	case http.MethodPost:
+		var input struct {
+			Name, Username, Password, Role string
+		}
+		input.Name = ""
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "invalid request"})
+			return
+		}
+		if input.Role != "owner" && input.Role != "warehouse_cashier" && input.Role != "store_cashier" {
+			writeJSON(w, 400, map[string]string{"error": "invalid role"})
+			return
+		}
+		hash, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": "could not secure password"})
+			return
+		}
+		var id int64
+		err = s.db.QueryRow(r.Context(), `INSERT INTO users(name,username,password_hash,role) VALUES($1,$2,$3,$4) RETURNING id`,
+			input.Name, input.Username, string(hash), input.Role).Scan(&id)
+		if err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		s.audit(r, "created", "user", id, "employee account created")
+		writeJSON(w, 201, map[string]any{"id": id})
+	case http.MethodPut:
+		var input struct {
+			ID     int64  `json:"id"`
+			Role   string `json:"role"`
+			Active *bool  `json:"active"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "invalid request"})
+			return
+		}
+		if input.Role != "" {
+			_, _ = s.db.Exec(r.Context(), `UPDATE users SET role=$1 WHERE id=$2`, input.Role, input.ID)
+		}
+		if input.Active != nil {
+			_, _ = s.db.Exec(r.Context(), `UPDATE users SET active=$1 WHERE id=$2`, *input.Active, input.ID)
+		}
+		s.audit(r, "updated", "user", input.ID, "role or account status updated")
+		writeJSON(w, 200, map[string]string{"message": "account updated"})
+	default:
+		writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+	}
+}
+
+func (s *Server) customers(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		rows, err := s.db.Query(r.Context(), `SELECT id,name,COALESCE(phone,''),suki_discount,active FROM customers WHERE active=true ORDER BY name`)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		defer rows.Close()
+		items := []map[string]any{}
+		for rows.Next() {
+			var id int64
+			var name, phone string
+			var discount float64
+			var active bool
+			if err := rows.Scan(&id, &name, &phone, &discount, &active); err == nil {
+				items = append(items, map[string]any{"id": id, "name": name, "phone": phone, "suki_discount": discount, "active": active})
+			}
+		}
+		writeJSON(w, 200, items)
+		return
+	}
+	if r.Method == http.MethodPost {
+		var input struct {
+			Name         string  `json:"name"`
+			Phone        string  `json:"phone"`
+			SukiDiscount float64 `json:"suki_discount"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Name == "" {
+			writeJSON(w, 400, map[string]string{"error": "name is required"})
+			return
+		}
+		var id int64
+		err := s.db.QueryRow(r.Context(), `INSERT INTO customers(name,phone,suki_discount) VALUES($1,$2,$3) RETURNING id`,
+			input.Name, input.Phone, input.SukiDiscount).Scan(&id)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		s.audit(r, "created", "customer", id, "suki customer profile created")
+		writeJSON(w, 201, map[string]any{"id": id})
+		return
+	}
+	writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+}
+
+func (s *Server) suppliers(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		rows, err := s.db.Query(r.Context(), `SELECT id,name,COALESCE(contact,'') FROM suppliers ORDER BY name`)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		defer rows.Close()
+		items := []map[string]any{}
+		for rows.Next() {
+			var id int64
+			var name, contact string
+			if err := rows.Scan(&id, &name, &contact); err == nil {
+				items = append(items, map[string]any{"id": id, "name": name, "contact": contact})
+			}
+		}
+		writeJSON(w, 200, items)
+		return
+	}
+	if r.Method == http.MethodPost {
+		var input struct {
+			Name, Contact string
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Name == "" {
+			writeJSON(w, 400, map[string]string{"error": "name is required"})
+			return
+		}
+		var id int64
+		err := s.db.QueryRow(r.Context(), `INSERT INTO suppliers(name,contact) VALUES($1,$2) RETURNING id`, input.Name, input.Contact).Scan(&id)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 201, map[string]any{"id": id})
+		return
+	}
+	writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+}
+
+func (s *Server) purchases(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		rows, err := s.db.Query(r.Context(), `SELECT po.id,COALESCE(s.name,''),po.receipt_reference,po.status,po.total_cost,COALESCE(po.discrepancy,''),po.created_at FROM purchase_orders po LEFT JOIN suppliers s ON s.id=po.supplier_id ORDER BY po.created_at DESC`)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		defer rows.Close()
+		items := []map[string]any{}
+		for rows.Next() {
+			var id int64
+			var supplier, reference, status, discrepancy string
+			var total float64
+			var created time.Time
+			if err := rows.Scan(&id, &supplier, &reference, &status, &total, &discrepancy, &created); err == nil {
+				items = append(items, map[string]any{"id": id, "supplier": supplier, "receipt_reference": reference, "status": status, "total_cost": total, "discrepancy": discrepancy, "created_at": created})
+			}
+		}
+		writeJSON(w, 200, items)
+		return
+	}
+	if r.Method == http.MethodPost {
+		var input struct {
+			SupplierID       int64  `json:"supplier_id"`
+			ReceiptReference string `json:"receipt_reference"`
+			Items            []struct {
+				ProductID       int64   `json:"product_id"`
+				CountedQuantity int     `json:"counted_quantity"`
+				DamagedQuantity int     `json:"damaged_quantity"`
+				UnitCost        float64 `json:"unit_cost"`
+			} `json:"items"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || len(input.Items) == 0 {
+			writeJSON(w, 400, map[string]string{"error": "items are required"})
+			return
+		}
+		tx, err := s.db.Begin(r.Context())
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		defer tx.Rollback(r.Context())
+		claims, _ := claimsFromRequest(r, s.secret)
+		var total float64
+		for _, item := range input.Items {
+			total += float64(item.CountedQuantity-item.DamagedQuantity) * item.UnitCost
+		}
+		var purchaseID int64
+		err = tx.QueryRow(r.Context(), `INSERT INTO purchase_orders(supplier_id,receipt_reference,status,total_cost,received_at,created_by) VALUES($1,$2,'completed',$3,NOW(),$4) RETURNING id`,
+			input.SupplierID, input.ReceiptReference, total, claims.UserID).Scan(&purchaseID)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		for _, item := range input.Items {
+			sellable := item.CountedQuantity - item.DamagedQuantity
+			if sellable < 0 {
+				sellable = 0
+			}
+			_, err = tx.Exec(r.Context(), `INSERT INTO purchase_order_items(purchase_order_id,product_id,ordered_quantity,received_quantity,damaged_quantity,unit_cost) VALUES($1,$2,$3,$4,$5,$6)`,
+				purchaseID, item.ProductID, item.CountedQuantity, item.CountedQuantity, item.DamagedQuantity, item.UnitCost)
+			if err != nil {
+				writeJSON(w, 500, map[string]string{"error": err.Error()})
+				return
+			}
+			_, err = tx.Exec(r.Context(), `INSERT INTO inventory(location,product_id,quantity,empty_bottles) VALUES('warehouse',$1,$2,0) ON CONFLICT(location,product_id) DO UPDATE SET quantity=inventory.quantity+EXCLUDED.quantity`,
+				item.ProductID, sellable)
+			if err != nil {
+				writeJSON(w, 500, map[string]string{"error": err.Error()})
+				return
+			}
+			if item.DamagedQuantity > 0 {
+				_, err = tx.Exec(r.Context(), `INSERT INTO damaged_stock(location,product_id,quantity,reason,absorbed_cost,recorded_by) VALUES('warehouse',$1,$2,'delivery damage',$3,$4)`,
+					item.ProductID, item.DamagedQuantity, float64(item.DamagedQuantity)*item.UnitCost, claims.UserID)
+				if err != nil {
+					writeJSON(w, 500, map[string]string{"error": err.Error()})
+					return
+				}
+			}
+		}
+		if err = tx.Commit(r.Context()); err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		s.audit(r, "completed", "purchase_order", purchaseID, "supplier stock-in completed")
+		writeJSON(w, 201, map[string]any{"id": purchaseID, "total_cost": total})
+		return
+	}
+	writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+}
+
+func (s *Server) bottleReturns(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		rows, err := s.db.Query(r.Context(), `SELECT id,location,quantity,deposit_amount,refund_amount,COALESCE(receipt_reference,''),created_at FROM bottle_returns ORDER BY created_at DESC LIMIT 100`)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		defer rows.Close()
+		items := []map[string]any{}
+		for rows.Next() {
+			var id int64
+			var location, reference string
+			var quantity int
+			var deposit, refund float64
+			var created time.Time
+			if err := rows.Scan(&id, &location, &quantity, &deposit, &refund, &reference, &created); err == nil {
+				items = append(items, map[string]any{"id": id, "location": location, "quantity": quantity, "deposit_amount": deposit, "refund_amount": refund, "receipt_reference": reference, "created_at": created})
+			}
+		}
+		writeJSON(w, 200, items)
+		return
+	}
+	if r.Method == http.MethodPost {
+		var input struct {
+			SaleID           *int64  `json:"sale_id"`
+			Location         string  `json:"location"`
+			Quantity         int     `json:"quantity"`
+			RefundPerBottle  float64 `json:"refund_per_bottle"`
+			ReceiptReference string  `json:"receipt_reference"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Quantity <= 0 {
+			writeJSON(w, 400, map[string]string{"error": "valid quantity is required"})
+			return
+		}
+		refund := float64(input.Quantity) * input.RefundPerBottle
+		claims, _ := claimsFromRequest(r, s.secret)
+		tx, err := s.db.Begin(r.Context())
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		defer tx.Rollback(r.Context())
+		var id int64
+		err = tx.QueryRow(r.Context(), `INSERT INTO bottle_returns(sale_id,location,quantity,deposit_amount,refund_amount,receipt_reference,processed_by) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+			input.SaleID, input.Location, input.Quantity, refund, refund, input.ReceiptReference, claims.UserID).Scan(&id)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		if _, err = tx.Exec(r.Context(), `UPDATE inventory SET empty_bottles=GREATEST(empty_bottles-$1,0) WHERE location=$2`, input.Quantity, input.Location); err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		if err = tx.Commit(r.Context()); err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		s.audit(r, "processed", "bottle_return", id, "bottle deposit refund processed")
+		writeJSON(w, 201, map[string]any{"id": id, "refund_amount": refund})
+		return
+	}
+	writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+}
+
+func (s *Server) damagedStock(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		rows, err := s.db.Query(r.Context(), `SELECT d.id,d.location,p.name,d.quantity,d.reason,d.absorbed_cost,d.created_at FROM damaged_stock d JOIN products p ON p.id=d.product_id ORDER BY d.created_at DESC`)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		defer rows.Close()
+		items := []map[string]any{}
+		for rows.Next() {
+			var id int64
+			var location, product, reason string
+			var quantity int
+			var cost float64
+			var created time.Time
+			if err := rows.Scan(&id, &location, &product, &quantity, &reason, &cost, &created); err == nil {
+				items = append(items, map[string]any{"id": id, "location": location, "product": product, "quantity": quantity, "reason": reason, "absorbed_cost": cost, "created_at": created})
+			}
+		}
+		writeJSON(w, 200, items)
+		return
+	}
+	if r.Method == http.MethodPost {
+		var input struct {
+			Location, Reason string
+			ProductID        int64   `json:"product_id"`
+			Quantity         int     `json:"quantity"`
+			UnitCost         float64 `json:"unit_cost"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Quantity <= 0 {
+			writeJSON(w, 400, map[string]string{"error": "invalid damaged stock entry"})
+			return
+		}
+		claims, _ := claimsFromRequest(r, s.secret)
+		tx, err := s.db.Begin(r.Context())
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		defer tx.Rollback(r.Context())
+		tag, err := tx.Exec(r.Context(), `UPDATE inventory SET quantity=GREATEST(quantity-$1,0) WHERE location=$2 AND product_id=$3`, input.Quantity, input.Location, input.ProductID)
+		if err != nil || tag.RowsAffected() == 0 {
+			writeJSON(w, 400, map[string]string{"error": "inventory location or product not found"})
+			return
+		}
+		cost := float64(input.Quantity) * input.UnitCost
+		var id int64
+		err = tx.QueryRow(r.Context(), `INSERT INTO damaged_stock(location,product_id,quantity,reason,absorbed_cost,recorded_by) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,
+			input.Location, input.ProductID, input.Quantity, input.Reason, cost, claims.UserID).Scan(&id)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		if err = tx.Commit(r.Context()); err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		s.audit(r, "adjusted", "damaged_stock", id, "damaged stock removed")
+		writeJSON(w, 201, map[string]any{"id": id, "absorbed_cost": cost})
+		return
+	}
+	writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+}
+
+func (s *Server) deliveries(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		rows, err := s.db.Query(r.Context(), `SELECT id,COALESCE(sale_id,0),COALESCE(customer_name,''),COALESCE(destination,''),COALESCE(driver_name,''),status,dispatched_at,confirmed_at FROM deliveries ORDER BY id DESC`)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		defer rows.Close()
+		items := []map[string]any{}
+		for rows.Next() {
+			var id, saleID int64
+			var customer, destination, driver, status string
+			var dispatched, confirmed *time.Time
+			if err := rows.Scan(&id, &saleID, &customer, &destination, &driver, &status, &dispatched, &confirmed); err == nil {
+				items = append(items, map[string]any{"id": id, "sale_id": saleID, "customer_name": customer, "destination": destination, "driver_name": driver, "status": status, "dispatched_at": dispatched, "confirmed_at": confirmed})
+			}
+		}
+		writeJSON(w, 200, items)
+		return
+	}
+	if r.Method == http.MethodPost {
+		var input struct {
+			SaleID       int64  `json:"sale_id"`
+			CustomerName string `json:"customer_name"`
+			Destination  string `json:"destination"`
+			DriverName   string `json:"driver_name"`
+			Confirm      bool   `json:"confirm"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "invalid request"})
+			return
+		}
+		claims, _ := claimsFromRequest(r, s.secret)
+		status := "pending"
+		if input.Confirm {
+			status = "completed"
+		}
+		var id int64
+		err := s.db.QueryRow(r.Context(), `INSERT INTO deliveries(sale_id,customer_name,destination,driver_name,status,dispatched_at,confirmed_at,confirmed_by) VALUES($1,$2,$3,$4,$5,NOW(),CASE WHEN $5='completed' THEN NOW() ELSE NULL END,$6) RETURNING id`,
+			input.SaleID, input.CustomerName, input.Destination, input.DriverName, status, claims.UserID).Scan(&id)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		s.audit(r, status, "delivery", id, "delivery record updated")
+		writeJSON(w, 201, map[string]any{"id": id, "status": status})
+		return
+	}
+	writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+}
+
+func (s *Server) shifts(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		rows, err := s.db.Query(r.Context(), `SELECT id,location,expected_cash,actual_cash,status,cash_discrepancy,inventory_discrepancy,opened_at,closed_at FROM shift_records ORDER BY opened_at DESC LIMIT 100`)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		defer rows.Close()
+		items := []map[string]any{}
+		for rows.Next() {
+			var id int64
+			var location, status string
+			var expected, actual, cashDiff, inventoryDiff float64
+			var opened time.Time
+			var closed *time.Time
+			if err := rows.Scan(&id, &location, &expected, &actual, &status, &cashDiff, &inventoryDiff, &opened, &closed); err == nil {
+				items = append(items, map[string]any{"id": id, "location": location, "expected_cash": expected, "actual_cash": actual, "status": status, "cash_discrepancy": cashDiff, "inventory_discrepancy": inventoryDiff, "opened_at": opened, "closed_at": closed})
+			}
+		}
+		writeJSON(w, 200, items)
+		return
+	}
+	if r.Method == http.MethodPost {
+		var input struct {
+			Location          string  `json:"location"`
+			ActualCash        float64 `json:"actual_cash"`
+			InventoryMismatch float64 `json:"inventory_mismatch"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "invalid request"})
+			return
+		}
+		var salesTotal, expenses float64
+		_ = s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(total),0) FROM sales WHERE location=$1 AND created_at::date=CURRENT_DATE`, input.Location).Scan(&salesTotal)
+		_ = s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(amount),0) FROM petty_expenses WHERE location=$1 AND created_at::date=CURRENT_DATE`, input.Location).Scan(&expenses)
+		expected := salesTotal - expenses
+		cashDiff := input.ActualCash - expected
+		claims, _ := claimsFromRequest(r, s.secret)
+		var id int64
+		status := "matched"
+		if cashDiff != 0 || input.InventoryMismatch != 0 {
+			status = "discrepancy"
+		}
+		err := s.db.QueryRow(r.Context(), `INSERT INTO shift_records(location,cashier_id,expected_cash,actual_cash,status,cash_discrepancy,inventory_discrepancy,closed_at) VALUES($1,$2,$3,$4,$5,$6,$7,NOW()) RETURNING id`,
+			input.Location, claims.UserID, expected, input.ActualCash, status, cashDiff, input.InventoryMismatch).Scan(&id)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		s.audit(r, "closed", "shift", id, "shift reconciliation completed")
+		writeJSON(w, 201, map[string]any{"id": id, "expected_cash": expected, "actual_cash": input.ActualCash, "cash_discrepancy": cashDiff, "inventory_discrepancy": input.InventoryMismatch, "status": status})
+		return
+	}
+	writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+}
+
+func (s *Server) advances(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		rows, err := s.db.Query(r.Context(), `SELECT a.id,e.name,a.amount,a.status,a.created_at FROM advances a JOIN employees e ON e.id=a.employee_id ORDER BY a.created_at DESC`)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		defer rows.Close()
+		items := []map[string]any{}
+		for rows.Next() {
+			var id int64
+			var name, status string
+			var amount float64
+			var created time.Time
+			if err := rows.Scan(&id, &name, &amount, &status, &created); err == nil {
+				items = append(items, map[string]any{"id": id, "employee": name, "amount": amount, "status": status, "created_at": created})
+			}
+		}
+		writeJSON(w, 200, items)
+		return
+	}
+	if r.Method == http.MethodPost {
+		var input struct {
+			EmployeeID int64   `json:"employee_id"`
+			Amount     float64 `json:"amount"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Amount <= 0 {
+			writeJSON(w, 400, map[string]string{"error": "valid advance amount is required"})
+			return
+		}
+		claims, _ := claimsFromRequest(r, s.secret)
+		var id int64
+		err := s.db.QueryRow(r.Context(), `INSERT INTO advances(employee_id,amount,status,approved_by) VALUES($1,$2,'approved',$3) RETURNING id`,
+			input.EmployeeID, input.Amount, claims.UserID).Scan(&id)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		s.audit(r, "approved", "cash_advance", id, "cash advance recorded")
+		writeJSON(w, 201, map[string]any{"id": id})
+		return
+	}
+	writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+}
+
+func (s *Server) payroll(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		rows, err := s.db.Query(r.Context(), `SELECT pp.id,e.name,pp.gross_amount,pp.advance_deduction,pp.net_amount,pp.remaining_balance,pp.paid_at FROM payroll_payouts pp JOIN employees e ON e.id=pp.employee_id ORDER BY pp.paid_at DESC`)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		defer rows.Close()
+		items := []map[string]any{}
+		for rows.Next() {
+			var id int64
+			var name string
+			var gross, deduction, net, remaining float64
+			var paid time.Time
+			if err := rows.Scan(&id, &name, &gross, &deduction, &net, &remaining, &paid); err == nil {
+				items = append(items, map[string]any{"id": id, "employee": name, "gross_amount": gross, "advance_deduction": deduction, "net_amount": net, "remaining_balance": remaining, "paid_at": paid})
+			}
+		}
+		writeJSON(w, 200, items)
+		return
+	}
+	if r.Method == http.MethodPost {
+		var input struct {
+			EmployeeID int64   `json:"employee_id"`
+			Gross      float64 `json:"gross_amount"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Gross < 0 {
+			writeJSON(w, 400, map[string]string{"error": "invalid payout"})
+			return
+		}
+		var advancesTotal float64
+		_ = s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(amount),0) FROM advances WHERE employee_id=$1 AND status='approved'`, input.EmployeeID).Scan(&advancesTotal)
+		deduction := advancesTotal
+		if deduction > input.Gross {
+			deduction = input.Gross
+		}
+		net := input.Gross - deduction
+		remaining := advancesTotal - deduction
+		claims, _ := claimsFromRequest(r, s.secret)
+		tx, err := s.db.Begin(r.Context())
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		defer tx.Rollback(r.Context())
+		var id int64
+		err = tx.QueryRow(r.Context(), `INSERT INTO payroll_payouts(employee_id,gross_amount,advance_deduction,net_amount,remaining_balance,approved_by) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,
+			input.EmployeeID, input.Gross, deduction, net, remaining, claims.UserID).Scan(&id)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		_, _ = tx.Exec(r.Context(), `UPDATE advances SET status='deducted' WHERE employee_id=$1 AND status='approved'`, input.EmployeeID)
+		_, _ = tx.Exec(r.Context(), `UPDATE employees SET wage_balance=$1 WHERE id=$2`, remaining, input.EmployeeID)
+		if err = tx.Commit(r.Context()); err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		s.audit(r, "paid", "payroll_payout", id, "salary payout disbursed")
+		writeJSON(w, 201, map[string]any{"id": id, "gross_amount": input.Gross, "advance_deduction": deduction, "net_amount": net, "remaining_balance": remaining})
+		return
+	}
+	writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+}
+
+func (s *Server) reports(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+		return
+	}
+	var dailySales, monthlySales, purchaseCost, payrollCost float64
+	_ = s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(total),0) FROM sales WHERE created_at::date=CURRENT_DATE`).Scan(&dailySales)
+	_ = s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(total),0) FROM sales WHERE date_trunc('month',created_at)=date_trunc('month',CURRENT_DATE)`).Scan(&monthlySales)
+	_ = s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(total_cost),0) FROM purchase_orders WHERE status='completed' AND date_trunc('month',created_at)=date_trunc('month',CURRENT_DATE)`).Scan(&purchaseCost)
+	_ = s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(net_amount),0) FROM payroll_payouts WHERE date_trunc('month',paid_at)=date_trunc('month',CURRENT_DATE)`).Scan(&payrollCost)
+	rows, err := s.db.Query(r.Context(), `SELECT p.name,COALESCE(SUM(si.quantity),0) AS units FROM sale_items si JOIN products p ON p.id=si.product_id GROUP BY p.name ORDER BY units DESC`)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	defer rows.Close()
+	movement := []map[string]any{}
+	for rows.Next() {
+		var name string
+		var units int64
+		if err := rows.Scan(&name, &units); err == nil {
+			movement = append(movement, map[string]any{"product": name, "units_sold": units})
+		}
+	}
+	writeJSON(w, 200, map[string]any{
+		"daily_sales":           dailySales,
+		"monthly_sales":         monthlySales,
+		"monthly_purchase_cost": purchaseCost,
+		"monthly_payroll_cost":  payrollCost,
+		"estimated_profit":      monthlySales - purchaseCost - payrollCost,
+		"product_movement":      movement,
+	})
+}
+
+var _ pgx.Rows
