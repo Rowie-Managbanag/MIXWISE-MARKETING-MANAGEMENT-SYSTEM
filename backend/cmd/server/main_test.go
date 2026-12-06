@@ -116,6 +116,13 @@ func TestValidAuthorizedSukiPrice(t *testing.T) {
 	}
 }
 
+func TestCalculateEstimatedProfitIncludesOperatingCosts(t *testing.T) {
+	got := calculateEstimatedProfit(1000, 400, 200, 50)
+	if got != 350 {
+		t.Fatalf("calculateEstimatedProfit() = %v, want 350", got)
+	}
+}
+
 func TestRequireRoleAllowsOwner(t *testing.T) {
 	secret := []byte("test-secret")
 	server := &Server{secret: secret}

@@ -59,3 +59,4 @@ Bottle refunds require a completed sale ID (the receipt ID) and a product from t
 After checkout, the sales screen displays an itemized receipt with the sale timestamp, products, prices, discounts, bottle deposits, location, and wholesale customer when applicable. Cashiers can print the receipt without printing the rest of the application.
 
 Owner reports can be filtered by inclusive start/end dates and location, then exported as CSV or printed. They include fast- and slow-moving product views, including products with zero sales in the selected period. Payroll costs are not assigned to a location in reports, so location-filtered reports do not calculate estimated profit.
+The estimated operating profit report subtracts purchase spending, accrued attendance wages, and petty expenses from product revenue. Bottle deposits and refunds are reported separately, and purchase spending is only an estimate of cost (not sale-level cost of goods sold).

@@ -185,6 +185,10 @@ const CASH_DENOMINATIONS = [
 
 type Report = {
   sales_total: number;
+  product_revenue: number;
+  bottle_deposits: number;
+  bottle_refunds: number;
+  expenses_total: number;
   purchase_cost: number;
   payroll_cost: number;
   estimated_profit: number | null;
@@ -882,9 +886,13 @@ function Reports() {
       ["End date", appliedFilters.end_date || "All"],
       ["Location", appliedFilters.location],
       ["Sales total", Number(report.sales_total).toFixed(2)],
+      ["Product revenue (excludes bottle deposits)", Number(report.product_revenue).toFixed(2)],
+      ["Bottle deposits held", Number(report.bottle_deposits).toFixed(2)],
+      ["Bottle refunds paid", Number(report.bottle_refunds).toFixed(2)],
       ["Purchase cost", Number(report.purchase_cost).toFixed(2)],
+      ["Petty expenses", Number(report.expenses_total).toFixed(2)],
       ["Payroll cost (not location-allocated)", Number(report.payroll_cost).toFixed(2)],
-      ["Estimated profit", report.estimated_profit == null ? "Unavailable for location-filtered reports" : Number(report.estimated_profit).toFixed(2)],
+      ["Estimated operating profit", report.estimated_profit == null ? "Unavailable for location-filtered reports" : Number(report.estimated_profit).toFixed(2)],
       [],
       ["Fast-moving items", "Product", "Units sold"],
       ...(report.fast_moving_items || []).map((item) => ["", item.product, item.units_sold]),
@@ -914,12 +922,16 @@ function Reports() {
       <p className="report-scope">Showing {appliedFilters.start_date} through {appliedFilters.end_date} · {appliedFilters.location === "all" ? "all locations" : appliedFilters.location}</p>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="stats-grid">
-        <StatCard label="Sales total" value={report ? `₱${Number(report.sales_total).toLocaleString()}` : "—"} tone="green" />
-        <StatCard label="Purchase cost" value={report ? `₱${Number(report.purchase_cost).toLocaleString()}` : "—"} tone="amber" />
-        <StatCard label="Payroll cost (all locations)" value={report ? `₱${Number(report.payroll_cost).toLocaleString()}` : "—"} tone="blue" />
-        <StatCard label="Estimated profit" value={!report ? "—" : report.estimated_profit == null ? "N/A" : `₱${Number(report.estimated_profit).toLocaleString()}`} tone="violet" />
+        <StatCard label="Sales total (incl. deposits)" value={report ? `₱${Number(report.sales_total).toLocaleString()}` : "—"} tone="green" />
+        <StatCard label="Product revenue" value={report ? `₱${Number(report.product_revenue).toLocaleString()}` : "—"} tone="green" />
+        <StatCard label="Bottle deposits held" value={report ? `₱${Number(report.bottle_deposits).toLocaleString()}` : "—"} tone="amber" />
+        <StatCard label="Bottle refunds paid" value={report ? `₱${Number(report.bottle_refunds).toLocaleString()}` : "—"} tone="amber" />
+        <StatCard label="Purchase spending" value={report ? `₱${Number(report.purchase_cost).toLocaleString()}` : "—"} tone="amber" />
+        <StatCard label="Petty expenses" value={report ? `₱${Number(report.expenses_total).toLocaleString()}` : "—"} tone="amber" />
+        <StatCard label="Accrued payroll (all locations)" value={report ? `₱${Number(report.payroll_cost).toLocaleString()}` : "—"} tone="blue" />
+        <StatCard label="Estimated operating profit" value={!report ? "—" : report.estimated_profit == null ? "N/A" : `₱${Number(report.estimated_profit).toLocaleString()}`} tone="violet" />
       </div>
-      <p className="report-note">Payroll is not attributed to a location. Estimated profit is shown only when all locations are selected; store reports exclude warehouse purchases.</p>
+      <p className="report-note">Estimated operating profit uses product revenue minus purchase spending, accrued payroll, and petty expenses; bottle deposits and refunds are reported separately. Purchase spending is not sale-level cost of goods sold, so this is not an accounting profit figure. Payroll is not attributed to a location, so profit is shown only when all locations are selected.</p>
       <div className="two-column">
         <article className="panel"><h2>Fast-moving items</h2><DataTable headers={["Product","Units sold"]} rows={(report?.fast_moving_items || []).map((item) => [item.product,item.units_sold])} /></article>
         <article className="panel"><h2>Slow-moving items (including no sales)</h2><DataTable headers={["Product","Units sold"]} rows={(report?.slow_moving_items || []).map((item) => [item.product,item.units_sold])} /></article>

@@ -6,6 +6,36 @@ WHERE status = 'completed'
   AND (sqlc.arg(end_date)::text = '' OR created_at < sqlc.arg(end_date)::date + INTERVAL '1 day')
   AND (sqlc.arg(location)::text = 'all' OR location = sqlc.arg(location)::text);
 
+-- name: GetReportProductRevenue :one
+SELECT COALESCE(SUM(subtotal - discount), 0)::double precision AS total
+FROM sales
+WHERE status = 'completed'
+  AND (sqlc.arg(start_date)::text = '' OR created_at >= sqlc.arg(start_date)::date)
+  AND (sqlc.arg(end_date)::text = '' OR created_at < sqlc.arg(end_date)::date + INTERVAL '1 day')
+  AND (sqlc.arg(location)::text = 'all' OR location = sqlc.arg(location)::text);
+
+-- name: GetReportBottleDeposits :one
+SELECT COALESCE(SUM(bottle_deposit), 0)::double precision AS total
+FROM sales
+WHERE status = 'completed'
+  AND (sqlc.arg(start_date)::text = '' OR created_at >= sqlc.arg(start_date)::date)
+  AND (sqlc.arg(end_date)::text = '' OR created_at < sqlc.arg(end_date)::date + INTERVAL '1 day')
+  AND (sqlc.arg(location)::text = 'all' OR location = sqlc.arg(location)::text);
+
+-- name: GetReportBottleRefunds :one
+SELECT COALESCE(SUM(refund_amount), 0)::double precision AS total
+FROM bottle_returns
+WHERE (sqlc.arg(start_date)::text = '' OR created_at >= sqlc.arg(start_date)::date)
+  AND (sqlc.arg(end_date)::text = '' OR created_at < sqlc.arg(end_date)::date + INTERVAL '1 day')
+  AND (sqlc.arg(location)::text = 'all' OR location = sqlc.arg(location)::text);
+
+-- name: GetReportExpenses :one
+SELECT COALESCE(SUM(amount), 0)::double precision AS total
+FROM petty_expenses
+WHERE (sqlc.arg(start_date)::text = '' OR created_at >= sqlc.arg(start_date)::date)
+  AND (sqlc.arg(end_date)::text = '' OR created_at < sqlc.arg(end_date)::date + INTERVAL '1 day')
+  AND (sqlc.arg(location)::text = 'all' OR location = sqlc.arg(location)::text);
+
 -- name: GetReportPurchaseCost :one
 SELECT COALESCE(SUM(total_cost), 0)::double precision AS total
 FROM purchase_orders
@@ -21,10 +51,10 @@ WHERE status = 'completed'
   AND (sqlc.arg(location)::text = 'all' OR sqlc.arg(location)::text = 'warehouse');
 
 -- name: GetReportPayrollCost :one
-SELECT COALESCE(SUM(net_amount), 0)::double precision AS total
-FROM payroll_payouts
-WHERE (sqlc.arg(start_date)::text = '' OR paid_at >= sqlc.arg(start_date)::date)
-  AND (sqlc.arg(end_date)::text = '' OR paid_at < sqlc.arg(end_date)::date + INTERVAL '1 day');
+SELECT COALESCE(SUM(net_wage), 0)::double precision AS total
+FROM attendance
+WHERE (sqlc.arg(start_date)::text = '' OR work_date >= sqlc.arg(start_date)::date)
+  AND (sqlc.arg(end_date)::text = '' OR work_date < sqlc.arg(end_date)::date + INTERVAL '1 day');
 
 -- name: GetReportProductMovement :many
 SELECT p.name AS product, COALESCE(movement.units_sold, 0)::bigint AS units_sold

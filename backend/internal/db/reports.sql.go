@@ -9,11 +9,75 @@ import (
 	"context"
 )
 
+const getReportBottleDeposits = `-- name: GetReportBottleDeposits :one
+SELECT COALESCE(SUM(bottle_deposit), 0)::double precision AS total
+FROM sales
+WHERE status = 'completed'
+  AND ($1::text = '' OR created_at >= $1::date)
+  AND ($2::text = '' OR created_at < $2::date + INTERVAL '1 day')
+  AND ($3::text = 'all' OR location = $3::text)
+`
+
+type GetReportBottleDepositsParams struct {
+	StartDate string `json:"start_date"`
+	EndDate   string `json:"end_date"`
+	Location  string `json:"location"`
+}
+
+func (q *Queries) GetReportBottleDeposits(ctx context.Context, arg GetReportBottleDepositsParams) (float64, error) {
+	row := q.db.QueryRow(ctx, getReportBottleDeposits, arg.StartDate, arg.EndDate, arg.Location)
+	var total float64
+	err := row.Scan(&total)
+	return total, err
+}
+
+const getReportBottleRefunds = `-- name: GetReportBottleRefunds :one
+SELECT COALESCE(SUM(refund_amount), 0)::double precision AS total
+FROM bottle_returns
+WHERE ($1::text = '' OR created_at >= $1::date)
+  AND ($2::text = '' OR created_at < $2::date + INTERVAL '1 day')
+  AND ($3::text = 'all' OR location = $3::text)
+`
+
+type GetReportBottleRefundsParams struct {
+	StartDate string `json:"start_date"`
+	EndDate   string `json:"end_date"`
+	Location  string `json:"location"`
+}
+
+func (q *Queries) GetReportBottleRefunds(ctx context.Context, arg GetReportBottleRefundsParams) (float64, error) {
+	row := q.db.QueryRow(ctx, getReportBottleRefunds, arg.StartDate, arg.EndDate, arg.Location)
+	var total float64
+	err := row.Scan(&total)
+	return total, err
+}
+
+const getReportExpenses = `-- name: GetReportExpenses :one
+SELECT COALESCE(SUM(amount), 0)::double precision AS total
+FROM petty_expenses
+WHERE ($1::text = '' OR created_at >= $1::date)
+  AND ($2::text = '' OR created_at < $2::date + INTERVAL '1 day')
+  AND ($3::text = 'all' OR location = $3::text)
+`
+
+type GetReportExpensesParams struct {
+	StartDate string `json:"start_date"`
+	EndDate   string `json:"end_date"`
+	Location  string `json:"location"`
+}
+
+func (q *Queries) GetReportExpenses(ctx context.Context, arg GetReportExpensesParams) (float64, error) {
+	row := q.db.QueryRow(ctx, getReportExpenses, arg.StartDate, arg.EndDate, arg.Location)
+	var total float64
+	err := row.Scan(&total)
+	return total, err
+}
+
 const getReportPayrollCost = `-- name: GetReportPayrollCost :one
-SELECT COALESCE(SUM(net_amount), 0)::double precision AS total
-FROM payroll_payouts
-WHERE ($1::text = '' OR paid_at >= $1::date)
-  AND ($2::text = '' OR paid_at < $2::date + INTERVAL '1 day')
+SELECT COALESCE(SUM(net_wage), 0)::double precision AS total
+FROM attendance
+WHERE ($1::text = '' OR work_date >= $1::date)
+  AND ($2::text = '' OR work_date < $2::date + INTERVAL '1 day')
 `
 
 type GetReportPayrollCostParams struct {
@@ -74,6 +138,28 @@ func (q *Queries) GetReportProductMovement(ctx context.Context, arg GetReportPro
 		return nil, err
 	}
 	return items, nil
+}
+
+const getReportProductRevenue = `-- name: GetReportProductRevenue :one
+SELECT COALESCE(SUM(subtotal - discount), 0)::double precision AS total
+FROM sales
+WHERE status = 'completed'
+  AND ($1::text = '' OR created_at >= $1::date)
+  AND ($2::text = '' OR created_at < $2::date + INTERVAL '1 day')
+  AND ($3::text = 'all' OR location = $3::text)
+`
+
+type GetReportProductRevenueParams struct {
+	StartDate string `json:"start_date"`
+	EndDate   string `json:"end_date"`
+	Location  string `json:"location"`
+}
+
+func (q *Queries) GetReportProductRevenue(ctx context.Context, arg GetReportProductRevenueParams) (float64, error) {
+	row := q.db.QueryRow(ctx, getReportProductRevenue, arg.StartDate, arg.EndDate, arg.Location)
+	var total float64
+	err := row.Scan(&total)
+	return total, err
 }
 
 const getReportPurchaseCost = `-- name: GetReportPurchaseCost :one

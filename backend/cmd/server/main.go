@@ -2681,6 +2681,10 @@ func (s *Server) payroll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 405, map[string]string{"error": "method not allowed"})
 }
 
+func calculateEstimatedProfit(productRevenue, purchaseCost, payrollCost, expenses float64) float64 {
+	return productRevenue - purchaseCost - payrollCost - expenses
+}
+
 func (s *Server) reports(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
@@ -2708,6 +2712,34 @@ func (s *Server) reports(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not calculate filtered sales"})
+		return
+	}
+	productRevenue, err := s.queries.GetReportProductRevenue(r.Context(), dbgen.GetReportProductRevenueParams{
+		StartDate: startDate, EndDate: endDate, Location: filters.Location,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not calculate filtered product revenue"})
+		return
+	}
+	bottleDeposits, err := s.queries.GetReportBottleDeposits(r.Context(), dbgen.GetReportBottleDepositsParams{
+		StartDate: startDate, EndDate: endDate, Location: filters.Location,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not calculate filtered bottle deposits"})
+		return
+	}
+	bottleRefunds, err := s.queries.GetReportBottleRefunds(r.Context(), dbgen.GetReportBottleRefundsParams{
+		StartDate: startDate, EndDate: endDate, Location: filters.Location,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not calculate filtered bottle refunds"})
+		return
+	}
+	expensesTotal, err := s.queries.GetReportExpenses(r.Context(), dbgen.GetReportExpensesParams{
+		StartDate: startDate, EndDate: endDate, Location: filters.Location,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not calculate filtered expenses"})
 		return
 	}
 	purchaseCost, err := s.queries.GetReportPurchaseCost(r.Context(), dbgen.GetReportPurchaseCostParams{
@@ -2753,7 +2785,7 @@ func (s *Server) reports(w http.ResponseWriter, r *http.Request) {
 	}
 	var estimatedProfit any
 	if filters.Location == "all" {
-		estimatedProfit = salesTotal - purchaseCost - payrollCost
+		estimatedProfit = calculateEstimatedProfit(productRevenue, purchaseCost, payrollCost, expensesTotal)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"filters": map[string]any{
@@ -2762,6 +2794,10 @@ func (s *Server) reports(w http.ResponseWriter, r *http.Request) {
 			"location":   filters.Location,
 		},
 		"sales_total":       salesTotal,
+		"product_revenue":   productRevenue,
+		"bottle_deposits":   bottleDeposits,
+		"bottle_refunds":    bottleRefunds,
+		"expenses_total":    expensesTotal,
 		"purchase_cost":     purchaseCost,
 		"payroll_cost":      payrollCost,
 		"estimated_profit":  estimatedProfit,
