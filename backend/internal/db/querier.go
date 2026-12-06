@@ -9,12 +9,16 @@ import (
 )
 
 type Querier interface {
+	AddWarehouseInventory(ctx context.Context, arg AddWarehouseInventoryParams) error
 	CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) error
 	CreateCustomer(ctx context.Context, arg CreateCustomerParams) (int64, error)
 	CreateDelivery(ctx context.Context, arg CreateDeliveryParams) (int64, error)
 	CreateEmployee(ctx context.Context, arg CreateEmployeeParams) error
 	CreatePettyExpense(ctx context.Context, arg CreatePettyExpenseParams) error
 	CreateProduct(ctx context.Context, arg CreateProductParams) error
+	CreatePurchaseDamageRecord(ctx context.Context, arg CreatePurchaseDamageRecordParams) error
+	CreatePurchaseOrder(ctx context.Context, arg CreatePurchaseOrderParams) (int64, error)
+	CreatePurchaseOrderItem(ctx context.Context, arg CreatePurchaseOrderItemParams) error
 	CreateShiftRecord(ctx context.Context, arg CreateShiftRecordParams) (int64, error)
 	CreateSupplier(ctx context.Context, arg CreateSupplierParams) (int64, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (int64, error)

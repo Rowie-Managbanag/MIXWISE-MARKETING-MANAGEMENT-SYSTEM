@@ -1469,14 +1469,16 @@ func (s *Server) purchases(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer tx.Rollback(r.Context())
+		queries := dbgen.New(tx)
 		claims, _ := claimsFromRequest(r, s.secret)
 		var total float64
 		for _, item := range input.Items {
 			total += float64(item.CountedQuantity-item.DamagedQuantity) * item.UnitCost
 		}
-		var purchaseID int64
-		err = tx.QueryRow(r.Context(), `INSERT INTO purchase_orders(supplier_id,receipt_reference,status,total_cost,received_at,created_by) VALUES($1,$2,'completed',$3,NOW(),$4) RETURNING id`,
-			input.SupplierID, input.ReceiptReference, total, claims.UserID).Scan(&purchaseID)
+		purchaseID, err := queries.CreatePurchaseOrder(r.Context(), dbgen.CreatePurchaseOrderParams{
+			SupplierID: input.SupplierID, ReceiptReference: input.ReceiptReference,
+			TotalCost: total, CreatedBy: claims.UserID,
+		})
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
@@ -1486,14 +1488,18 @@ func (s *Server) purchases(w http.ResponseWriter, r *http.Request) {
 			if sellable < 0 {
 				sellable = 0
 			}
-			_, err = tx.Exec(r.Context(), `INSERT INTO purchase_order_items(purchase_order_id,product_id,ordered_quantity,received_quantity,damaged_quantity,unit_cost) VALUES($1,$2,$3,$4,$5,$6)`,
-				purchaseID, item.ProductID, item.CountedQuantity, item.CountedQuantity, item.DamagedQuantity, item.UnitCost)
+			err = queries.CreatePurchaseOrderItem(r.Context(), dbgen.CreatePurchaseOrderItemParams{
+				PurchaseOrderID: purchaseID, ProductID: item.ProductID,
+				OrderedQuantity: int64(item.CountedQuantity), ReceivedQuantity: int64(item.CountedQuantity),
+				DamagedQuantity: int64(item.DamagedQuantity), UnitCost: item.UnitCost,
+			})
 			if err != nil {
 				writeJSON(w, 500, map[string]string{"error": err.Error()})
 				return
 			}
-			_, err = tx.Exec(r.Context(), `INSERT INTO inventory(location,product_id,quantity,empty_bottles) VALUES('warehouse',$1,$2,0) ON CONFLICT(location,product_id) DO UPDATE SET quantity=inventory.quantity+EXCLUDED.quantity`,
-				item.ProductID, sellable)
+			err = queries.AddWarehouseInventory(r.Context(), dbgen.AddWarehouseInventoryParams{
+				ProductID: item.ProductID, Quantity: int64(sellable),
+			})
 			if err != nil {
 				writeJSON(w, 500, map[string]string{"error": err.Error()})
 				return
@@ -1504,8 +1510,10 @@ func (s *Server) purchases(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if item.DamagedQuantity > 0 {
-				_, err = tx.Exec(r.Context(), `INSERT INTO damaged_stock(location,product_id,quantity,reason,absorbed_cost,recorded_by) VALUES('warehouse',$1,$2,'delivery damage',$3,$4)`,
-					item.ProductID, item.DamagedQuantity, float64(item.DamagedQuantity)*item.UnitCost, claims.UserID)
+				err = queries.CreatePurchaseDamageRecord(r.Context(), dbgen.CreatePurchaseDamageRecordParams{
+					ProductID: item.ProductID, Quantity: int64(item.DamagedQuantity),
+					AbsorbedCost: float64(item.DamagedQuantity) * item.UnitCost, RecordedBy: claims.UserID,
+				})
 				if err != nil {
 					writeJSON(w, 500, map[string]string{"error": err.Error()})
 					return

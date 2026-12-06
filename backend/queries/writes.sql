@@ -127,3 +127,57 @@ VALUES (
     NOW()
 )
 RETURNING id;
+
+-- name: CreatePurchaseOrder :one
+INSERT INTO purchase_orders (
+    supplier_id,
+    receipt_reference,
+    status,
+    total_cost,
+    received_at,
+    created_by
+)
+VALUES (
+    sqlc.arg(supplier_id)::bigint,
+    sqlc.arg(receipt_reference)::text,
+    'completed',
+    sqlc.arg(total_cost)::double precision::numeric,
+    NOW(),
+    sqlc.arg(created_by)::bigint
+)
+RETURNING id;
+
+-- name: CreatePurchaseOrderItem :exec
+INSERT INTO purchase_order_items (
+    purchase_order_id,
+    product_id,
+    ordered_quantity,
+    received_quantity,
+    damaged_quantity,
+    unit_cost
+)
+VALUES (
+    sqlc.arg(purchase_order_id)::bigint,
+    sqlc.arg(product_id)::bigint,
+    sqlc.arg(ordered_quantity)::bigint::integer,
+    sqlc.arg(received_quantity)::bigint::integer,
+    sqlc.arg(damaged_quantity)::bigint::integer,
+    sqlc.arg(unit_cost)::double precision::numeric
+);
+
+-- name: AddWarehouseInventory :exec
+INSERT INTO inventory (location, product_id, quantity, empty_bottles)
+VALUES ('warehouse', sqlc.arg(product_id)::bigint, sqlc.arg(quantity)::bigint::integer, 0)
+ON CONFLICT (location, product_id)
+DO UPDATE SET quantity = inventory.quantity + EXCLUDED.quantity;
+
+-- name: CreatePurchaseDamageRecord :exec
+INSERT INTO damaged_stock (location, product_id, quantity, reason, absorbed_cost, recorded_by)
+VALUES (
+    'warehouse',
+    sqlc.arg(product_id)::bigint,
+    sqlc.arg(quantity)::bigint::integer,
+    'delivery damage',
+    sqlc.arg(absorbed_cost)::double precision::numeric,
+    sqlc.arg(recorded_by)::bigint
+);

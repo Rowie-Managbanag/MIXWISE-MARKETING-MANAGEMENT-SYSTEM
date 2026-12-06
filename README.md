@@ -5,7 +5,7 @@ Integrated sales, inventory, reconciliation, and payroll system for Mixwise Mark
 ## Stack
 
 - Next.js App Router with a TypeScript entry, Tailwind CSS, and shadcn/ui setup; legacy client screens remain JavaScript during the staged migration
-- Gin-routed Go API with SQLC-generated authentication, product, dashboard, operational list, filtered report, and selected write queries; legacy handlers, transactional workflows, and database queries remain during the staged migration
+- Gin-routed Go API with SQLC-generated authentication, product, dashboard, operational list, filtered report, and selected write queries (including purchase receiving within its existing transaction); remaining transactional SQL stays on `pgx` during the staged migration
 - PostgreSQL
 - Docker Compose
 

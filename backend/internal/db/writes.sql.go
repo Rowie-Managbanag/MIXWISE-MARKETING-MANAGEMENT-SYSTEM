@@ -9,6 +9,23 @@ import (
 	"context"
 )
 
+const addWarehouseInventory = `-- name: AddWarehouseInventory :exec
+INSERT INTO inventory (location, product_id, quantity, empty_bottles)
+VALUES ('warehouse', $1::bigint, $2::bigint::integer, 0)
+ON CONFLICT (location, product_id)
+DO UPDATE SET quantity = inventory.quantity + EXCLUDED.quantity
+`
+
+type AddWarehouseInventoryParams struct {
+	ProductID int64 `json:"product_id"`
+	Quantity  int64 `json:"quantity"`
+}
+
+func (q *Queries) AddWarehouseInventory(ctx context.Context, arg AddWarehouseInventoryParams) error {
+	_, err := q.db.Exec(ctx, addWarehouseInventory, arg.ProductID, arg.Quantity)
+	return err
+}
+
 const createAuditLog = `-- name: CreateAuditLog :exec
 INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
 VALUES (
@@ -152,6 +169,114 @@ func (q *Queries) CreatePettyExpense(ctx context.Context, arg CreatePettyExpense
 		arg.Amount,
 		arg.Purpose,
 		arg.CashierID,
+	)
+	return err
+}
+
+const createPurchaseDamageRecord = `-- name: CreatePurchaseDamageRecord :exec
+INSERT INTO damaged_stock (location, product_id, quantity, reason, absorbed_cost, recorded_by)
+VALUES (
+    'warehouse',
+    $1::bigint,
+    $2::bigint::integer,
+    'delivery damage',
+    $3::double precision::numeric,
+    $4::bigint
+)
+`
+
+type CreatePurchaseDamageRecordParams struct {
+	ProductID    int64   `json:"product_id"`
+	Quantity     int64   `json:"quantity"`
+	AbsorbedCost float64 `json:"absorbed_cost"`
+	RecordedBy   int64   `json:"recorded_by"`
+}
+
+func (q *Queries) CreatePurchaseDamageRecord(ctx context.Context, arg CreatePurchaseDamageRecordParams) error {
+	_, err := q.db.Exec(ctx, createPurchaseDamageRecord,
+		arg.ProductID,
+		arg.Quantity,
+		arg.AbsorbedCost,
+		arg.RecordedBy,
+	)
+	return err
+}
+
+const createPurchaseOrder = `-- name: CreatePurchaseOrder :one
+INSERT INTO purchase_orders (
+    supplier_id,
+    receipt_reference,
+    status,
+    total_cost,
+    received_at,
+    created_by
+)
+VALUES (
+    $1::bigint,
+    $2::text,
+    'completed',
+    $3::double precision::numeric,
+    NOW(),
+    $4::bigint
+)
+RETURNING id
+`
+
+type CreatePurchaseOrderParams struct {
+	SupplierID       int64   `json:"supplier_id"`
+	ReceiptReference string  `json:"receipt_reference"`
+	TotalCost        float64 `json:"total_cost"`
+	CreatedBy        int64   `json:"created_by"`
+}
+
+func (q *Queries) CreatePurchaseOrder(ctx context.Context, arg CreatePurchaseOrderParams) (int64, error) {
+	row := q.db.QueryRow(ctx, createPurchaseOrder,
+		arg.SupplierID,
+		arg.ReceiptReference,
+		arg.TotalCost,
+		arg.CreatedBy,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const createPurchaseOrderItem = `-- name: CreatePurchaseOrderItem :exec
+INSERT INTO purchase_order_items (
+    purchase_order_id,
+    product_id,
+    ordered_quantity,
+    received_quantity,
+    damaged_quantity,
+    unit_cost
+)
+VALUES (
+    $1::bigint,
+    $2::bigint,
+    $3::bigint::integer,
+    $4::bigint::integer,
+    $5::bigint::integer,
+    $6::double precision::numeric
+)
+`
+
+type CreatePurchaseOrderItemParams struct {
+	PurchaseOrderID  int64   `json:"purchase_order_id"`
+	ProductID        int64   `json:"product_id"`
+	OrderedQuantity  int64   `json:"ordered_quantity"`
+	ReceivedQuantity int64   `json:"received_quantity"`
+	DamagedQuantity  int64   `json:"damaged_quantity"`
+	UnitCost         float64 `json:"unit_cost"`
+}
+
+func (q *Queries) CreatePurchaseOrderItem(ctx context.Context, arg CreatePurchaseOrderItemParams) error {
+	_, err := q.db.Exec(ctx, createPurchaseOrderItem,
+		arg.PurchaseOrderID,
+		arg.ProductID,
+		arg.OrderedQuantity,
+		arg.ReceivedQuantity,
+		arg.DamagedQuantity,
+		arg.UnitCost,
 	)
 	return err
 }
