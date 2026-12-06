@@ -64,6 +64,7 @@ type Querier interface {
 	GetWarehouseSaleProduct(ctx context.Context, productID int64) (GetWarehouseSaleProductRow, error)
 	ListActiveCustomers(ctx context.Context) ([]ListActiveCustomersRow, error)
 	ListActiveProducts(ctx context.Context) ([]ListActiveProductsRow, error)
+	ListAttendance(ctx context.Context) ([]ListAttendanceRow, error)
 	ListBottleReturns(ctx context.Context) ([]ListBottleReturnsRow, error)
 	ListCashAdvances(ctx context.Context) ([]ListCashAdvancesRow, error)
 	ListDamagedStock(ctx context.Context) ([]ListDamagedStockRow, error)

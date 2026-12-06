@@ -44,6 +44,8 @@ Migration `006_shift_cash_reconciliation.sql` records the location of advance/pa
 Migration `007_inventory_count_audits.sql` creates the audit history for owner-recorded physical stock counts; recorded quantities are compared with system stock without automatically changing inventory.
 Migration `008_suki_approval.sql` adds owner approval for Suki discounts, preserves existing valid discounts as approved, and normalizes legacy discounts outside the 0–100% range to standard pricing.
 
+Payroll displays recent attendance with time-in/out, worked hours, half-day status, and earned wages for review.
+
 For wholesale sales, an approved Suki discount supplies the default unit price. Warehouse cashiers can optionally adjust that price up to the standard wholesale price, but cannot go below the owner-approved discount floor; the actual price and discount are recorded on the sale and receipt.
 
 Wholesale deliveries are created against a completed sale in `pending` status, must be dispatched before completion, and record dispatch and confirmation timestamps. Warehouse staff record the driver's delivery confirmation.

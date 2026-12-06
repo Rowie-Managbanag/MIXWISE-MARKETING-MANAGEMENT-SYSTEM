@@ -25,6 +25,20 @@ SELECT id, name, username, role, active
 FROM users
 ORDER BY name;
 
+-- name: ListAttendance :many
+SELECT
+    a.id,
+    e.name AS employee,
+    a.work_date::text AS work_date,
+    a.time_in,
+    a.time_out,
+    a.half_day,
+    a.net_wage::double precision AS net_wage
+FROM attendance a
+JOIN employees e ON e.id = a.employee_id
+ORDER BY a.work_date DESC, a.time_in DESC
+LIMIT 100;
+
 -- name: ListActiveCustomers :many
 SELECT
     id,

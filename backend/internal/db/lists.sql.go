@@ -60,6 +60,59 @@ func (q *Queries) ListActiveCustomers(ctx context.Context) ([]ListActiveCustomer
 	return items, nil
 }
 
+const listAttendance = `-- name: ListAttendance :many
+SELECT
+    a.id,
+    e.name AS employee,
+    a.work_date::text AS work_date,
+    a.time_in,
+    a.time_out,
+    a.half_day,
+    a.net_wage::double precision AS net_wage
+FROM attendance a
+JOIN employees e ON e.id = a.employee_id
+ORDER BY a.work_date DESC, a.time_in DESC
+LIMIT 100
+`
+
+type ListAttendanceRow struct {
+	ID       int64              `json:"id"`
+	Employee string             `json:"employee"`
+	WorkDate string             `json:"work_date"`
+	TimeIn   pgtype.Timestamptz `json:"time_in"`
+	TimeOut  pgtype.Timestamptz `json:"time_out"`
+	HalfDay  bool               `json:"half_day"`
+	NetWage  float64            `json:"net_wage"`
+}
+
+func (q *Queries) ListAttendance(ctx context.Context) ([]ListAttendanceRow, error) {
+	rows, err := q.db.Query(ctx, listAttendance)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAttendanceRow
+	for rows.Next() {
+		var i ListAttendanceRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Employee,
+			&i.WorkDate,
+			&i.TimeIn,
+			&i.TimeOut,
+			&i.HalfDay,
+			&i.NetWage,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEmployees = `-- name: ListEmployees :many
 SELECT
     id,

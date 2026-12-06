@@ -118,6 +118,17 @@ type Employee = {
   wage_balance: number;
 };
 
+type AttendanceRecord = {
+  id: number;
+  employee: string;
+  work_date: string;
+  time_in: string | null;
+  time_out: string | null;
+  hours_worked: number | null;
+  half_day: boolean;
+  net_wage: number;
+};
+
 type Advance = {
   employee: string;
   amount: number;
@@ -575,6 +586,7 @@ function Sales({ user }: { user: User }) {
 
 function Payroll({ user }: { user: User }) {
   const [employees, setEmployees] = useState<Employee[]>([]);
+  const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
   const [advances, setAdvances] = useState<Advance[]>([]);
   const [payouts, setPayouts] = useState<PayrollPayout[]>([]);
   const [disbursementLocation, setDisbursementLocation] = useState(user.role === "warehouse_cashier" ? "warehouse" : "store");
@@ -585,6 +597,7 @@ function Payroll({ user }: { user: User }) {
   const [message, setMessage] = useState("");
   const load = () => {
     api<Employee[]>("/api/employees").then(setEmployees).catch(() => setEmployees([]));
+    api<AttendanceRecord[]>("/api/attendance").then(setAttendance).catch(() => setAttendance([]));
     api<Advance[]>("/api/advances").then(setAdvances).catch(() => setAdvances([]));
     api<PayrollPayout[]>("/api/payroll").then(setPayouts).catch(() => setPayouts([]));
   };
@@ -620,6 +633,15 @@ function Payroll({ user }: { user: User }) {
       actions.length ? <div className="table-actions">{actions}</div> : "—",
     ];
   });
+  const attendanceRows = attendance.map((record) => [
+    record.employee,
+    record.work_date,
+    record.time_in ? new Date(record.time_in).toLocaleTimeString() : "—",
+    record.time_out ? new Date(record.time_out).toLocaleTimeString() : "—",
+    record.hours_worked === null ? "—" : `${record.hours_worked.toFixed(2)} h`,
+    record.half_day ? "Yes" : "No",
+    `₱${record.net_wage.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+  ]);
   return (
     <section>
       <div className="page-heading"><div><p className="eyebrow">Workforce</p><h1>Payroll</h1></div></div>
@@ -635,8 +657,8 @@ function Payroll({ user }: { user: User }) {
       <div className="two-column" style={{ marginTop: "16px" }}>
         <article className="panel"><h2>Attendance</h2><form className="grid-form" onSubmit={(e) => { e.preventDefault(); submit("/api/attendance", { employee_id: Number(attendanceForm.employee_id), out: attendanceForm.out, half_day: attendanceForm.half_day }, "Attendance recorded."); }}>
           <label>Employee<select required value={attendanceForm.employee_id} onChange={(e) => setAttendanceForm({ ...attendanceForm, employee_id: e.target.value })}><option value="">Select employee</option>{employees.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
-          <label>Record<select value={attendanceForm.out ? "out" : "in"} onChange={(e) => setAttendanceForm({ ...attendanceForm, out: e.target.value === "out" })}><option value="in">Time in</option><option value="out">Time out</option></select></label>
-          <label><input type="checkbox" checked={attendanceForm.half_day} onChange={(e) => setAttendanceForm({ ...attendanceForm, half_day: e.target.checked })} /> Half day</label>
+          <label>Record<select value={attendanceForm.out ? "out" : "in"} onChange={(e) => setAttendanceForm({ ...attendanceForm, out: e.target.value === "out", half_day: false })}><option value="in">Time in</option><option value="out">Time out</option></select></label>
+          {attendanceForm.out && <label><input type="checkbox" checked={attendanceForm.half_day} onChange={(e) => setAttendanceForm({ ...attendanceForm, half_day: e.target.checked })} /> Half day</label>}
           <button type="submit">Save attendance</button>
         </form></article>
         <article className="panel"><h2>Request cash advance</h2><form className="grid-form" onSubmit={(e) => { e.preventDefault(); submit("/api/advances", { employee_id: Number(advanceForm.employee_id), amount: Number(advanceForm.amount) }, "Cash advance request submitted for approval."); }}>
@@ -645,6 +667,9 @@ function Payroll({ user }: { user: User }) {
           <button type="submit">Submit request</button>
         </form></article>
       </div>
+      <article className="panel transfer-history"><h2>Recent attendance</h2>
+        <DataTable headers={["Employee","Date","Time in","Time out","Hours","Half-day","Net wage"]} rows={attendanceRows} />
+      </article>
       <article className="panel transfer-history"><h2>Cash advance history</h2>
         {user.role === "owner" && <label>Cash drawer for advance disbursement<select value={disbursementLocation} onChange={(e) => setDisbursementLocation(e.target.value)}><option value="warehouse">Warehouse</option><option value="store">Store</option></select></label>}
         <DataTable headers={["Employee","Amount","Outstanding","Status","Requested by","Approved by","Disbursed by / location","Actions"]} rows={advanceRows} />

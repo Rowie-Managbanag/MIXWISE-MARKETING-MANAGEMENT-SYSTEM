@@ -1354,6 +1354,34 @@ func (s *Server) employees(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) attendance(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		rows, err := s.queries.ListAttendance(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load attendance history"})
+			return
+		}
+		items := make([]map[string]any, 0, len(rows))
+		for _, row := range rows {
+			var timeIn, timeOut any
+			var hoursWorked any
+			if row.TimeIn.Valid {
+				timeIn = row.TimeIn.Time.Format(time.RFC3339)
+			}
+			if row.TimeOut.Valid {
+				timeOut = row.TimeOut.Time.Format(time.RFC3339)
+			}
+			if row.TimeIn.Valid && row.TimeOut.Valid {
+				hoursWorked = math.Round(row.TimeOut.Time.Sub(row.TimeIn.Time).Hours()*100) / 100
+			}
+			items = append(items, map[string]any{
+				"id": row.ID, "employee": row.Employee, "work_date": row.WorkDate,
+				"time_in": timeIn, "time_out": timeOut, "hours_worked": hoursWorked,
+				"half_day": row.HalfDay, "net_wage": row.NetWage,
+			})
+		}
+		writeJSON(w, http.StatusOK, items)
+		return
+	}
 	if r.Method != http.MethodPost {
 		writeJSON(w, 405, map[string]string{"error": "method not allowed"})
 		return
