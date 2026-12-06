@@ -60,19 +60,19 @@ func main() {
 	mux.HandleFunc("/api/inventory", s.cors(s.requireAuth(s.inventory)))
 	mux.HandleFunc("/api/sales", s.cors(s.requireAuth(s.sales)))
 	mux.HandleFunc("/api/transfers", s.cors(s.requireAuth(s.transfers)))
-	mux.HandleFunc("/api/employees", s.cors(s.requireAuth(s.employees)))
-	mux.HandleFunc("/api/attendance", s.cors(s.requireAuth(s.attendance)))
-	mux.HandleFunc("/api/expenses", s.cors(s.requireAuth(s.expenses)))
+	mux.HandleFunc("/api/employees", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.employees))))
+	mux.HandleFunc("/api/attendance", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.attendance))))
+	mux.HandleFunc("/api/expenses", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.expenses))))
 	mux.HandleFunc("/api/users", s.cors(s.requireAuth(s.requireRole("owner", s.users))))
 	mux.HandleFunc("/api/customers", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.customers))))
 	mux.HandleFunc("/api/suppliers", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.suppliers))))
 	mux.HandleFunc("/api/purchases", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.purchases))))
-	mux.HandleFunc("/api/bottle-returns", s.cors(s.requireAuth(s.bottleReturns)))
-	mux.HandleFunc("/api/damaged-stock", s.cors(s.requireAuth(s.damagedStock)))
-	mux.HandleFunc("/api/deliveries", s.cors(s.requireAuth(s.deliveries)))
-	mux.HandleFunc("/api/shifts", s.cors(s.requireAuth(s.shifts)))
-	mux.HandleFunc("/api/advances", s.cors(s.requireAuth(s.advances)))
-	mux.HandleFunc("/api/payroll", s.cors(s.requireAuth(s.payroll)))
+	mux.HandleFunc("/api/bottle-returns", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.bottleReturns))))
+	mux.HandleFunc("/api/damaged-stock", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.damagedStock))))
+	mux.HandleFunc("/api/deliveries", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.deliveries))))
+	mux.HandleFunc("/api/shifts", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.shifts))))
+	mux.HandleFunc("/api/advances", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.advances))))
+	mux.HandleFunc("/api/payroll", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.payroll))))
 	mux.HandleFunc("/api/reports", s.cors(s.requireAuth(s.requireRole("owner", s.reports))))
 
 	port := env("PORT", "8080")
@@ -196,6 +196,23 @@ func (s *Server) requireRole(roles string, next http.HandlerFunc) http.HandlerFu
 	}
 }
 
+func (s *Server) requireOneOfRoles(allowedRoles []string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		claims, ok := claimsFromRequest(r, s.secret)
+		if !ok {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		for _, role := range allowedRoles {
+			if claims.Role == role {
+				next(w, r)
+				return
+			}
+		}
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "insufficient role"})
+	}
+}
+
 func (s *Server) audit(r *http.Request, action, entityType string, entityID int64, details string) {
 	claims, ok := claimsFromRequest(r, s.secret)
 	if !ok {
@@ -203,6 +220,17 @@ func (s *Server) audit(r *http.Request, action, entityType string, entityID int6
 	}
 	_, _ = s.db.Exec(r.Context(), `INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details) VALUES($1,$2,$3,$4,$5)`,
 		claims.UserID, action, entityType, entityID, details)
+}
+
+func (s *Server) recordStockTransaction(r *http.Request, tx pgx.Tx, location string, productID int64, transactionType string, quantity int, reference string, unitCost *float64) error {
+	claims, ok := claimsFromRequest(r, s.secret)
+	var cashierID any
+	if ok {
+		cashierID = claims.UserID
+	}
+	_, err := tx.Exec(r.Context(), `INSERT INTO stock_transactions(location,product_id,type,quantity,reference,unit_cost,created_by) VALUES($1,$2,$3,$4,$5,$6,$7)`,
+		location, productID, transactionType, quantity, reference, unitCost, cashierID)
+	return err
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
@@ -271,6 +299,11 @@ func (s *Server) products(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodPost {
+		claims, ok := claimsFromRequest(r, s.secret)
+		if !ok || claims.Role != "owner" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the owner can create products"})
+			return
+		}
 		var p struct {
 			Name, Category                             string
 			RetailPrice, WholesalePrice, BottleDeposit float64
@@ -289,6 +322,11 @@ func (s *Server) products(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodPut {
+		claims, ok := claimsFromRequest(r, s.secret)
+		if !ok || claims.Role != "owner" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the owner can update products"})
+			return
+		}
 		var p struct {
 			ID             int64   `json:"id"`
 			RetailPrice    float64 `json:"retail_price"`
@@ -381,6 +419,14 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 401, map[string]string{"error": "unauthorized"})
 			return
 		}
+		if input.Location == "store" && claims.Role == "warehouse_cashier" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "warehouse cashier cannot process store sales"})
+			return
+		}
+		if input.Location == "warehouse" && claims.Role == "store_cashier" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "store cashier cannot process warehouse sales"})
+			return
+		}
 
 		tx, err := s.db.Begin(r.Context())
 		if err != nil {
@@ -412,6 +458,10 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, 400, map[string]string{"error": "requested quantity exceeds available stock"})
 				return
 			}
+			if item.ReturnedBottles < 0 || item.ReturnedBottles > item.Quantity {
+				writeJSON(w, 400, map[string]string{"error": "returned bottle count must be between zero and quantity"})
+				return
+			}
 			line := price * float64(item.Quantity)
 			subtotal += line
 			if input.SaleType == "wholesale" && input.CustomerID != nil {
@@ -441,6 +491,10 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, 500, map[string]string{"error": err.Error()})
 				return
 			}
+			if err = s.recordStockTransaction(r, tx, input.Location, item.id, "sale", -item.quantity, fmt.Sprintf("sale:%d", saleID), nil); err != nil {
+				writeJSON(w, 500, map[string]string{"error": err.Error()})
+				return
+			}
 		}
 		if err = tx.Commit(r.Context()); err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
@@ -465,6 +519,11 @@ func (s *Server) transfers(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "invalid transfer"})
 		return
 	}
+	claims, ok := claimsFromRequest(r, s.secret)
+	if !ok || (claims.Role != "owner" && claims.Role != "warehouse_cashier") {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the owner or warehouse cashier can transfer stock"})
+		return
+	}
 	tx, err := s.db.Begin(r.Context())
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
@@ -486,6 +545,15 @@ func (s *Server) transfers(w http.ResponseWriter, r *http.Request) {
 	}
 	_, err = tx.Exec(r.Context(), `INSERT INTO inventory(location,product_id,quantity,empty_bottles) VALUES('store',$1,$2,0) ON CONFLICT(location,product_id) DO UPDATE SET quantity=inventory.quantity+EXCLUDED.quantity`, input.ProductID, input.Quantity)
 	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	reference := fmt.Sprintf("transfer:%d", time.Now().UnixNano())
+	if err = s.recordStockTransaction(r, tx, "warehouse", input.ProductID, "transfer_out", -input.Quantity, reference, nil); err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	if err = s.recordStockTransaction(r, tx, "store", input.ProductID, "transfer_in", input.Quantity, reference, nil); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
@@ -553,8 +621,31 @@ func (s *Server) attendance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if input.Out {
-		_, err := s.db.Exec(r.Context(), `UPDATE attendance SET time_out=NOW(),half_day=$1 WHERE employee_id=$2 AND work_date=CURRENT_DATE`, input.HalfDay, input.EmployeeID)
+		tx, err := s.db.Begin(r.Context())
 		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		defer tx.Rollback(r.Context())
+		var netWage float64
+		err = tx.QueryRow(r.Context(), `
+			UPDATE attendance a
+			SET time_out=NOW(), half_day=$1,
+			    net_wage=e.daily_rate * CASE WHEN $1 THEN 0.5 ELSE 1 END
+			FROM employees e
+			WHERE a.employee_id=e.id AND a.employee_id=$2 AND a.work_date=CURRENT_DATE AND a.time_out IS NULL
+			RETURNING a.net_wage
+		`, input.HalfDay, input.EmployeeID).Scan(&netWage)
+		if err != nil {
+			writeJSON(w, 400, map[string]string{"error": "no attendance time-in found for today"})
+			return
+		}
+		_, err = tx.Exec(r.Context(), `UPDATE employees SET wage_balance=wage_balance+$1 WHERE id=$2`, netWage, input.EmployeeID)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		if err = tx.Commit(r.Context()); err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
@@ -839,6 +930,11 @@ func (s *Server) purchases(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, 500, map[string]string{"error": err.Error()})
 				return
 			}
+			cost := item.UnitCost
+			if err = s.recordStockTransaction(r, tx, "warehouse", item.ProductID, "stock_in", sellable, fmt.Sprintf("purchase:%d", purchaseID), &cost); err != nil {
+				writeJSON(w, 500, map[string]string{"error": err.Error()})
+				return
+			}
 			if item.DamagedQuantity > 0 {
 				_, err = tx.Exec(r.Context(), `INSERT INTO damaged_stock(location,product_id,quantity,reason,absorbed_cost,recorded_by) VALUES('warehouse',$1,$2,'delivery damage',$3,$4)`,
 					item.ProductID, item.DamagedQuantity, float64(item.DamagedQuantity)*item.UnitCost, claims.UserID)
@@ -973,6 +1069,11 @@ func (s *Server) damagedStock(w http.ResponseWriter, r *http.Request) {
 		err = tx.QueryRow(r.Context(), `INSERT INTO damaged_stock(location,product_id,quantity,reason,absorbed_cost,recorded_by) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,
 			input.Location, input.ProductID, input.Quantity, input.Reason, cost, claims.UserID).Scan(&id)
 		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		unitCost := input.UnitCost
+		if err = s.recordStockTransaction(r, tx, input.Location, input.ProductID, "damage", -input.Quantity, fmt.Sprintf("damage:%d", id), &unitCost); err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
