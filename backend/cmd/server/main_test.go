@@ -433,6 +433,57 @@ func TestCalculateCashCountCents(t *testing.T) {
 	}
 }
 
+func TestNormalizeEmployeeAcknowledgment(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  string
+		valid bool
+	}{
+		{name: "trims initials", value: "  RM  ", want: "RM", valid: true},
+		{name: "rejects blank", value: "  ", valid: false},
+		{name: "rejects overlong acknowledgment", value: strings.Repeat("a", 101), valid: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, valid := normalizeEmployeeAcknowledgment(test.value)
+			if got != test.want || valid != test.valid {
+				t.Fatalf("normalizeEmployeeAcknowledgment() = %q, %t; want %q, %t", got, valid, test.want, test.valid)
+			}
+		})
+	}
+}
+
+func TestCashDrawerAuditIsOwnerOnly(t *testing.T) {
+	secret := []byte("cash-audit-test-secret")
+	request := httptest.NewRequest(http.MethodPost, "/api/cash-audits", strings.NewReader(
+		`{"location":"store","cash_counts":{}}`,
+	))
+	request.Header.Set("Authorization", signedStoreRequest(t, secret).Header.Get("Authorization"))
+	response := httptest.NewRecorder()
+
+	(&Server{secret: secret}).cashDrawerAudits(response, request)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("expected status 403, got %d: %s", response.Code, response.Body.String())
+	}
+}
+
+func TestPayrollRejectsMissingEmployeeAcknowledgment(t *testing.T) {
+	secret := []byte("payroll-ack-test-secret")
+	request := httptest.NewRequest(http.MethodPost, "/api/payroll", strings.NewReader(
+		`{"employee_id":1,"gross_amount":100,"location":"store"}`,
+	))
+	request.Header.Set("Authorization", signedOwnerRequest(t, secret).Header.Get("Authorization"))
+	response := httptest.NewRecorder()
+
+	(&Server{secret: secret}).payroll(response, request)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d: %s", response.Code, response.Body.String())
+	}
+}
+
 func TestCalculatePayrollCents(t *testing.T) {
 	tests := []struct {
 		name                string

@@ -52,12 +52,29 @@ SELECT
     COALESCE(sr.owner_cash_discrepancy, 0)::double precision AS owner_cash_discrepancy,
     COALESCE(sr.owner_cash_counts, '{}'::jsonb)::text AS owner_cash_counts,
     COALESCE(u.name, '') AS owner_audited_by,
+    COALESCE(cashier.name, '') AS cashier,
     sr.owner_audited_at,
     sr.opened_at,
     sr.closed_at
 FROM shift_records sr
 LEFT JOIN users u ON u.id = sr.owner_audited_by
+LEFT JOIN users cashier ON cashier.id = sr.cashier_id
 ORDER BY sr.opened_at DESC
+LIMIT 100;
+
+-- name: ListRecentCashDrawerAudits :many
+SELECT
+    cda.id,
+    cda.location,
+    cda.expected_cash::double precision AS expected_cash,
+    cda.actual_cash::double precision AS actual_cash,
+    cda.cash_discrepancy::double precision AS cash_discrepancy,
+    cda.cash_counts::text AS cash_counts,
+    COALESCE(u.name, '') AS audited_by,
+    cda.audited_at
+FROM cash_drawer_audits cda
+LEFT JOIN users u ON u.id = cda.audited_by
+ORDER BY cda.audited_at DESC, cda.id DESC
 LIMIT 100;
 
 -- name: ListSupplierProductPrices :many

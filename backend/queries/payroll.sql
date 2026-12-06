@@ -32,6 +32,7 @@ SELECT
     pp.net_amount::text AS net_amount,
     pp.remaining_balance::text AS remaining_balance,
     COALESCE(pp.location, '') AS location,
+    pp.employee_acknowledgment,
     pp.paid_at
 FROM payroll_payouts pp
 JOIN employees e ON e.id = pp.employee_id
@@ -108,7 +109,8 @@ FOR UPDATE;
 
 -- name: CreatePayrollPayout :one
 INSERT INTO payroll_payouts (
-    employee_id, gross_amount, advance_deduction, net_amount, remaining_balance, approved_by, location
+    employee_id, gross_amount, advance_deduction, net_amount, remaining_balance, approved_by, location,
+    employee_acknowledgment
 )
 VALUES (
     sqlc.arg(employee_id)::bigint,
@@ -117,7 +119,8 @@ VALUES (
     sqlc.arg(net_cents)::bigint::numeric / 100,
     sqlc.arg(remaining_cents)::bigint::numeric / 100,
     sqlc.arg(actor_id)::bigint,
-    sqlc.arg(location)::text
+    sqlc.arg(location)::text,
+    sqlc.arg(employee_acknowledgment)::text
 )
 RETURNING id;
 

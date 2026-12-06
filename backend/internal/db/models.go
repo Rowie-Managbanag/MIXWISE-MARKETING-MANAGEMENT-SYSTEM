@@ -60,6 +60,17 @@ type BottleReturn struct {
 	ProductID        pgtype.Int8        `json:"product_id"`
 }
 
+type CashDrawerAudit struct {
+	ID              int64              `json:"id"`
+	Location        string             `json:"location"`
+	ExpectedCash    pgtype.Numeric     `json:"expected_cash"`
+	ActualCash      pgtype.Numeric     `json:"actual_cash"`
+	CashDiscrepancy pgtype.Numeric     `json:"cash_discrepancy"`
+	CashCounts      []byte             `json:"cash_counts"`
+	AuditedBy       pgtype.Int8        `json:"audited_by"`
+	AuditedAt       pgtype.Timestamptz `json:"audited_at"`
+}
+
 type Customer struct {
 	ID           int64          `json:"id"`
 	Name         string         `json:"name"`
@@ -121,15 +132,16 @@ type InventoryCountAudit struct {
 }
 
 type PayrollPayout struct {
-	ID               int64              `json:"id"`
-	EmployeeID       int64              `json:"employee_id"`
-	GrossAmount      pgtype.Numeric     `json:"gross_amount"`
-	AdvanceDeduction pgtype.Numeric     `json:"advance_deduction"`
-	NetAmount        pgtype.Numeric     `json:"net_amount"`
-	RemainingBalance pgtype.Numeric     `json:"remaining_balance"`
-	ApprovedBy       pgtype.Int8        `json:"approved_by"`
-	PaidAt           pgtype.Timestamptz `json:"paid_at"`
-	Location         pgtype.Text        `json:"location"`
+	ID                     int64              `json:"id"`
+	EmployeeID             int64              `json:"employee_id"`
+	GrossAmount            pgtype.Numeric     `json:"gross_amount"`
+	AdvanceDeduction       pgtype.Numeric     `json:"advance_deduction"`
+	NetAmount              pgtype.Numeric     `json:"net_amount"`
+	RemainingBalance       pgtype.Numeric     `json:"remaining_balance"`
+	ApprovedBy             pgtype.Int8        `json:"approved_by"`
+	PaidAt                 pgtype.Timestamptz `json:"paid_at"`
+	Location               pgtype.Text        `json:"location"`
+	EmployeeAcknowledgment string             `json:"employee_acknowledgment"`
 }
 
 type PettyExpense struct {

@@ -132,6 +132,17 @@ label input[type="checkbox"] { width: 16px; height: 16px; margin-right: 8px; box
   .report-filters { grid-template-columns: repeat(2, minmax(0,1fr)); }
 }
 
+.shift-report-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 24px;
+  margin: 20px 0;
+}
+.shift-report-details > div { border-bottom: 1px solid #e5e7eb; padding-bottom: 8px; }
+.shift-report-details dt { color: #64748b; font-size: 0.8rem; }
+.shift-report-details dd { margin: 4px 0 0; font-weight: 600; }
+.shift-report-print pre { overflow-wrap: anywhere; white-space: pre-wrap; }
+
 @media print {
   @page { margin: 16mm; }
   body { background: white; }
@@ -141,4 +152,6 @@ label input[type="checkbox"] { width: 16px; height: 16px; margin-right: 8px; box
   .panel, .stat-card { break-inside: avoid; box-shadow: none; }
   body.printing-receipt .content > .sales-page > :not(.receipt-print) { display: none !important; }
   body.printing-receipt .receipt-print { max-width: none; margin: 0; border: 0; padding: 0; }
+  body.printing-shift-report .content > .operations-page > :not(.shift-report-print) { display: none !important; }
+  body.printing-shift-report .shift-report-print { border: 0; margin: 0 !important; padding: 0; }
 }

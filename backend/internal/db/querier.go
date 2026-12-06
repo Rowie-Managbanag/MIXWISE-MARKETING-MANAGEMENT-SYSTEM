@@ -22,6 +22,7 @@ type Querier interface {
 	CreateAdvanceRequest(ctx context.Context, arg CreateAdvanceRequestParams) (int64, error)
 	CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) error
 	CreateBottleReturn(ctx context.Context, arg CreateBottleReturnParams) (int64, error)
+	CreateCashDrawerAudit(ctx context.Context, arg CreateCashDrawerAuditParams) (int64, error)
 	CreateCustomer(ctx context.Context, arg CreateCustomerParams) (int64, error)
 	CreateDamagedStock(ctx context.Context, arg CreateDamagedStockParams) (int64, error)
 	CreateDelivery(ctx context.Context, arg CreateDeliveryParams) (int64, error)
@@ -83,6 +84,7 @@ type Querier interface {
 	ListPayrollPayouts(ctx context.Context) ([]ListPayrollPayoutsRow, error)
 	ListPurchaseOrderItems(ctx context.Context) ([]ListPurchaseOrderItemsRow, error)
 	ListPurchaseOrders(ctx context.Context) ([]ListPurchaseOrdersRow, error)
+	ListRecentCashDrawerAudits(ctx context.Context) ([]ListRecentCashDrawerAuditsRow, error)
 	ListRecentExpenses(ctx context.Context) ([]ListRecentExpensesRow, error)
 	ListRecentSales(ctx context.Context) ([]ListRecentSalesRow, error)
 	ListRecentShifts(ctx context.Context) ([]ListRecentShiftsRow, error)

@@ -206,6 +206,25 @@ RETURNING expected_cash::double precision AS expected_cash,
           owner_actual_cash::double precision AS actual_cash,
           owner_cash_discrepancy::double precision AS discrepancy;
 
+-- name: CreateCashDrawerAudit :one
+INSERT INTO cash_drawer_audits (
+    location,
+    expected_cash,
+    actual_cash,
+    cash_discrepancy,
+    cash_counts,
+    audited_by
+)
+VALUES (
+    sqlc.arg(location)::text,
+    sqlc.arg(expected_cash)::double precision::numeric,
+    sqlc.arg(actual_cash)::double precision::numeric,
+    sqlc.arg(cash_discrepancy)::double precision::numeric,
+    sqlc.arg(cash_counts)::jsonb,
+    sqlc.arg(audited_by)::bigint
+)
+RETURNING id;
+
 -- name: UpsertSupplierProductPrice :one
 INSERT INTO supplier_product_prices (
     supplier_id,

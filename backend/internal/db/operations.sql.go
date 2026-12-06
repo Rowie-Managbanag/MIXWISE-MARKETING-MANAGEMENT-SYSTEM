@@ -172,6 +172,62 @@ func (q *Queries) ListPurchaseOrders(ctx context.Context) ([]ListPurchaseOrdersR
 	return items, nil
 }
 
+const listRecentCashDrawerAudits = `-- name: ListRecentCashDrawerAudits :many
+SELECT
+    cda.id,
+    cda.location,
+    cda.expected_cash::double precision AS expected_cash,
+    cda.actual_cash::double precision AS actual_cash,
+    cda.cash_discrepancy::double precision AS cash_discrepancy,
+    cda.cash_counts::text AS cash_counts,
+    COALESCE(u.name, '') AS audited_by,
+    cda.audited_at
+FROM cash_drawer_audits cda
+LEFT JOIN users u ON u.id = cda.audited_by
+ORDER BY cda.audited_at DESC, cda.id DESC
+LIMIT 100
+`
+
+type ListRecentCashDrawerAuditsRow struct {
+	ID              int64              `json:"id"`
+	Location        string             `json:"location"`
+	ExpectedCash    float64            `json:"expected_cash"`
+	ActualCash      float64            `json:"actual_cash"`
+	CashDiscrepancy float64            `json:"cash_discrepancy"`
+	CashCounts      string             `json:"cash_counts"`
+	AuditedBy       string             `json:"audited_by"`
+	AuditedAt       pgtype.Timestamptz `json:"audited_at"`
+}
+
+func (q *Queries) ListRecentCashDrawerAudits(ctx context.Context) ([]ListRecentCashDrawerAuditsRow, error) {
+	rows, err := q.db.Query(ctx, listRecentCashDrawerAudits)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRecentCashDrawerAuditsRow
+	for rows.Next() {
+		var i ListRecentCashDrawerAuditsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Location,
+			&i.ExpectedCash,
+			&i.ActualCash,
+			&i.CashDiscrepancy,
+			&i.CashCounts,
+			&i.AuditedBy,
+			&i.AuditedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRecentShifts = `-- name: ListRecentShifts :many
 SELECT
     sr.id,
@@ -186,11 +242,13 @@ SELECT
     COALESCE(sr.owner_cash_discrepancy, 0)::double precision AS owner_cash_discrepancy,
     COALESCE(sr.owner_cash_counts, '{}'::jsonb)::text AS owner_cash_counts,
     COALESCE(u.name, '') AS owner_audited_by,
+    COALESCE(cashier.name, '') AS cashier,
     sr.owner_audited_at,
     sr.opened_at,
     sr.closed_at
 FROM shift_records sr
 LEFT JOIN users u ON u.id = sr.owner_audited_by
+LEFT JOIN users cashier ON cashier.id = sr.cashier_id
 ORDER BY sr.opened_at DESC
 LIMIT 100
 `
@@ -208,6 +266,7 @@ type ListRecentShiftsRow struct {
 	OwnerCashDiscrepancy float64            `json:"owner_cash_discrepancy"`
 	OwnerCashCounts      string             `json:"owner_cash_counts"`
 	OwnerAuditedBy       string             `json:"owner_audited_by"`
+	Cashier              string             `json:"cashier"`
 	OwnerAuditedAt       pgtype.Timestamptz `json:"owner_audited_at"`
 	OpenedAt             pgtype.Timestamptz `json:"opened_at"`
 	ClosedAt             pgtype.Timestamptz `json:"closed_at"`
@@ -235,6 +294,7 @@ func (q *Queries) ListRecentShifts(ctx context.Context) ([]ListRecentShiftsRow, 
 			&i.OwnerCashDiscrepancy,
 			&i.OwnerCashCounts,
 			&i.OwnerAuditedBy,
+			&i.Cashier,
 			&i.OwnerAuditedAt,
 			&i.OpenedAt,
 			&i.ClosedAt,

@@ -169,6 +169,49 @@ func (q *Queries) CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) 
 	return err
 }
 
+const createCashDrawerAudit = `-- name: CreateCashDrawerAudit :one
+INSERT INTO cash_drawer_audits (
+    location,
+    expected_cash,
+    actual_cash,
+    cash_discrepancy,
+    cash_counts,
+    audited_by
+)
+VALUES (
+    $1::text,
+    $2::double precision::numeric,
+    $3::double precision::numeric,
+    $4::double precision::numeric,
+    $5::jsonb,
+    $6::bigint
+)
+RETURNING id
+`
+
+type CreateCashDrawerAuditParams struct {
+	Location        string  `json:"location"`
+	ExpectedCash    float64 `json:"expected_cash"`
+	ActualCash      float64 `json:"actual_cash"`
+	CashDiscrepancy float64 `json:"cash_discrepancy"`
+	CashCounts      []byte  `json:"cash_counts"`
+	AuditedBy       int64   `json:"audited_by"`
+}
+
+func (q *Queries) CreateCashDrawerAudit(ctx context.Context, arg CreateCashDrawerAuditParams) (int64, error) {
+	row := q.db.QueryRow(ctx, createCashDrawerAudit,
+		arg.Location,
+		arg.ExpectedCash,
+		arg.ActualCash,
+		arg.CashDiscrepancy,
+		arg.CashCounts,
+		arg.AuditedBy,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const createCustomer = `-- name: CreateCustomer :one
 INSERT INTO customers (name, phone, suki_discount, suki_status)
 VALUES (

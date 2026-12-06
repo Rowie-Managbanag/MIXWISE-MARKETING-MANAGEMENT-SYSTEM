@@ -52,7 +52,8 @@ func (q *Queries) CreateAdvanceRequest(ctx context.Context, arg CreateAdvanceReq
 
 const createPayrollPayout = `-- name: CreatePayrollPayout :one
 INSERT INTO payroll_payouts (
-    employee_id, gross_amount, advance_deduction, net_amount, remaining_balance, approved_by, location
+    employee_id, gross_amount, advance_deduction, net_amount, remaining_balance, approved_by, location,
+    employee_acknowledgment
 )
 VALUES (
     $1::bigint,
@@ -61,19 +62,21 @@ VALUES (
     $4::bigint::numeric / 100,
     $5::bigint::numeric / 100,
     $6::bigint,
-    $7::text
+    $7::text,
+    $8::text
 )
 RETURNING id
 `
 
 type CreatePayrollPayoutParams struct {
-	EmployeeID     int64  `json:"employee_id"`
-	GrossCents     int64  `json:"gross_cents"`
-	DeductionCents int64  `json:"deduction_cents"`
-	NetCents       int64  `json:"net_cents"`
-	RemainingCents int64  `json:"remaining_cents"`
-	ActorID        int64  `json:"actor_id"`
-	Location       string `json:"location"`
+	EmployeeID             int64  `json:"employee_id"`
+	GrossCents             int64  `json:"gross_cents"`
+	DeductionCents         int64  `json:"deduction_cents"`
+	NetCents               int64  `json:"net_cents"`
+	RemainingCents         int64  `json:"remaining_cents"`
+	ActorID                int64  `json:"actor_id"`
+	Location               string `json:"location"`
+	EmployeeAcknowledgment string `json:"employee_acknowledgment"`
 }
 
 func (q *Queries) CreatePayrollPayout(ctx context.Context, arg CreatePayrollPayoutParams) (int64, error) {
@@ -85,6 +88,7 @@ func (q *Queries) CreatePayrollPayout(ctx context.Context, arg CreatePayrollPayo
 		arg.RemainingCents,
 		arg.ActorID,
 		arg.Location,
+		arg.EmployeeAcknowledgment,
 	)
 	var id int64
 	err := row.Scan(&id)
@@ -209,6 +213,7 @@ SELECT
     pp.net_amount::text AS net_amount,
     pp.remaining_balance::text AS remaining_balance,
     COALESCE(pp.location, '') AS location,
+    pp.employee_acknowledgment,
     pp.paid_at
 FROM payroll_payouts pp
 JOIN employees e ON e.id = pp.employee_id
@@ -216,14 +221,15 @@ ORDER BY pp.paid_at DESC
 `
 
 type ListPayrollPayoutsRow struct {
-	ID               int64              `json:"id"`
-	Employee         string             `json:"employee"`
-	GrossAmount      string             `json:"gross_amount"`
-	AdvanceDeduction string             `json:"advance_deduction"`
-	NetAmount        string             `json:"net_amount"`
-	RemainingBalance string             `json:"remaining_balance"`
-	Location         string             `json:"location"`
-	PaidAt           pgtype.Timestamptz `json:"paid_at"`
+	ID                     int64              `json:"id"`
+	Employee               string             `json:"employee"`
+	GrossAmount            string             `json:"gross_amount"`
+	AdvanceDeduction       string             `json:"advance_deduction"`
+	NetAmount              string             `json:"net_amount"`
+	RemainingBalance       string             `json:"remaining_balance"`
+	Location               string             `json:"location"`
+	EmployeeAcknowledgment string             `json:"employee_acknowledgment"`
+	PaidAt                 pgtype.Timestamptz `json:"paid_at"`
 }
 
 func (q *Queries) ListPayrollPayouts(ctx context.Context) ([]ListPayrollPayoutsRow, error) {
@@ -243,6 +249,7 @@ func (q *Queries) ListPayrollPayouts(ctx context.Context) ([]ListPayrollPayoutsR
 			&i.NetAmount,
 			&i.RemainingBalance,
 			&i.Location,
+			&i.EmployeeAcknowledgment,
 			&i.PaidAt,
 		); err != nil {
 			return nil, err

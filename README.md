@@ -41,6 +41,7 @@ Get-Content .\backend\migrations\010_purchase_order_approval.sql | docker compos
 Get-Content .\backend\migrations\011_owner_shift_cash_audits.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
 Get-Content .\backend\migrations\012_supplier_product_prices.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
 Get-Content .\backend\migrations\013_bottle_movement_stock_ledger.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
+Get-Content .\backend\migrations\014_active_cash_audits_and_payout_acknowledgment.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
 ```
 
 Replace the database user and name if they differ from the defaults in `.env`.
@@ -53,7 +54,9 @@ Migration `010_purchase_order_approval.sql` moves existing pending purchase orde
 Migration `011_owner_shift_cash_audits.sql` stores the Owner's independent cash recount, denomination counts, discrepancy, auditor, and audit timestamp for closed shifts.
 Migration `012_supplier_product_prices.sql` stores each supplier's capital price by product; the Owner can maintain the prices, and matching prices prefill purchase-order estimates.
 Migration `013_bottle_movement_stock_ledger.sql` backfills returned-bottle movements into the stock transaction ledger; new exchanges and receipt-verified bottle refunds are logged with the associated product and location.
+Migration `014_active_cash_audits_and_payout_acknowledgment.sql` adds owner-only independent cash drawer audits and stores employee initials/acknowledgment with each new payroll payout.
 The Owner can review the latest 250 inventory movements in Operations → Stock ledger, including sale stock reductions, transfers, supplier receipts, damages, and bottle movements.
+Shift close records can be viewed as printable reports or exported individually as CSV. Owners can also record independent cash counts without closing a shift; expected cash uses the current day's recorded sales, expenses, refunds, advances, and payroll, and excludes any opening float.
 
 Payroll displays recent attendance with time-in/out, worked hours, half-day status, and earned wages for review.
 Only the Owner creates employee profiles; the Owner and cashiers can record their attendance.
@@ -64,6 +67,7 @@ If a requested quantity exceeds stock, checkout returns the available quantity s
 Wholesale deliveries are created against a completed sale in `pending` status, must be dispatched before completion, and record dispatch and confirmation timestamps. Warehouse staff record the driver's delivery confirmation.
 
 Cash advances move through `pending`, `approved`, `disbursed`, and `deducted` (or `rejected`) states. Only owners approve or reject requests; an authorized cashier records disbursement. Disbursement reduces the employee's wage balance, and payroll repays disbursed advances oldest first while carrying any remaining wage or advance balance forward.
+Salary payout entry requires the employee's initials or acknowledgment, which is retained in payout history; have the employee enter it at the time of payment.
 
 Bottle refunds require a completed sale ID (the receipt ID) and a product from that sale. The backend checks the unreturned quantity, derives the refund from the bottle-deposit amount recorded on the sale item, and records the returned empties at the sale location. Migration 005 seeds the new per-item deposit field on legacy sales from current product settings; new sales capture the exact deposit at sale time.
 

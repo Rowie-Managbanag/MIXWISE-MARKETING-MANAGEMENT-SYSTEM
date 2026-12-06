@@ -220,6 +220,14 @@ func calculateCashCountCents(counts map[string]int64) (int64, error) {
 	return total, nil
 }
 
+func normalizeEmployeeAcknowledgment(value string) (string, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" || len([]rune(value)) > 100 {
+		return "", false
+	}
+	return value, true
+}
+
 func legacyHTTPHandler(handler http.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		for _, param := range c.Params {
@@ -329,6 +337,7 @@ func main() {
 	register("/api/deliveries", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.deliveries))))
 	register("/api/shifts", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.shifts))))
 	register("/api/shifts/audit", s.cors(s.requireAuth(s.requireRole("owner", s.auditShiftCash))))
+	register("/api/cash-audits", s.cors(s.requireAuth(s.requireRole("owner", s.cashDrawerAudits))))
 	register("/api/advances", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.advances))))
 	register("/api/advances/:id/approve", s.cors(s.requireAuth(s.approveAdvance)))
 	register("/api/advances/:id/reject", s.cors(s.requireAuth(s.rejectAdvance)))
@@ -2514,6 +2523,91 @@ func (s *Server) auditShiftCash(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) cashDrawerAudits(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		rows, err := s.queries.ListRecentCashDrawerAudits(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load cash drawer audits"})
+			return
+		}
+		items := make([]map[string]any, 0, len(rows))
+		for _, audit := range rows {
+			var auditedAt any
+			if audit.AuditedAt.Valid {
+				auditedAt = audit.AuditedAt.Time.Format(time.RFC3339)
+			}
+			items = append(items, map[string]any{
+				"id": audit.ID, "location": audit.Location,
+				"expected_cash": audit.ExpectedCash, "actual_cash": audit.ActualCash,
+				"cash_discrepancy": audit.CashDiscrepancy,
+				"cash_counts":      json.RawMessage(audit.CashCounts),
+				"audited_by":       audit.AuditedBy, "audited_at": auditedAt,
+			})
+		}
+		writeJSON(w, http.StatusOK, items)
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	var input struct {
+		Location   string           `json:"location"`
+		CashCounts map[string]int64 `json:"cash_counts"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&input); err != nil ||
+		(input.Location != "store" && input.Location != "warehouse") || input.CashCounts == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "location and denomination counts are required"})
+		return
+	}
+	claims, ok := claimsFromRequest(r, s.secret)
+	if !ok || claims.Role != "owner" {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the owner can audit an active cash drawer"})
+		return
+	}
+	actualCents, err := calculateCashCountCents(input.CashCounts)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "cash denomination counts are invalid"})
+		return
+	}
+	expected, err := s.queries.GetTodayExpectedCash(r.Context(), input.Location)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not calculate expected cash"})
+		return
+	}
+	expectedCents, err := parseCents(strconv.FormatFloat(expected, 'f', 2, 64))
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "expected cash total is invalid"})
+		return
+	}
+	cashCounts, err := json.Marshal(input.CashCounts)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not encode cash counts"})
+		return
+	}
+	actualCash := float64(actualCents) / 100
+	expectedCash := float64(expectedCents) / 100
+	discrepancy := actualCash - expectedCash
+	id, err := s.queries.CreateCashDrawerAudit(r.Context(), dbgen.CreateCashDrawerAuditParams{
+		Location: input.Location, ExpectedCash: expectedCash, ActualCash: actualCash,
+		CashDiscrepancy: discrepancy, CashCounts: cashCounts, AuditedBy: claims.UserID,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save cash drawer audit"})
+		return
+	}
+	details := fmt.Sprintf(
+		"active drawer count at %s: actual %.2f against expected %.2f; discrepancy %.2f; denomination counts %s",
+		input.Location, actualCash, expectedCash, discrepancy, cashCounts,
+	)
+	s.audit(r, "audited", "cash_drawer", id, details)
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"id": id, "location": input.Location, "expected_cash": expectedCash,
+		"actual_cash": actualCash, "cash_discrepancy": discrepancy,
+		"cash_counts": json.RawMessage(cashCounts),
+	})
+}
+
 func (s *Server) shifts(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		rows, err := s.queries.ListRecentShifts(r.Context())
@@ -2537,6 +2631,7 @@ func (s *Server) shifts(w http.ResponseWriter, r *http.Request) {
 				"owner_cash_discrepancy": shift.OwnerCashDiscrepancy,
 				"owner_cash_counts":      json.RawMessage(shift.OwnerCashCounts),
 				"owner_audited_by":       shift.OwnerAuditedBy,
+				"cashier":                shift.Cashier,
 				"owner_audited_at":       ownerAuditedAt,
 				"opened_at":              shift.OpenedAt, "closed_at": shift.ClosedAt,
 			})
@@ -2922,12 +3017,13 @@ func (s *Server) payroll(w http.ResponseWriter, r *http.Request) {
 		for _, payout := range rows {
 			items = append(items, map[string]any{
 				"id": payout.ID, "employee": payout.Employee,
-				"gross_amount":      json.Number(payout.GrossAmount),
-				"advance_deduction": json.Number(payout.AdvanceDeduction),
-				"net_amount":        json.Number(payout.NetAmount),
-				"remaining_balance": json.Number(payout.RemainingBalance),
-				"location":          payout.Location,
-				"paid_at":           payout.PaidAt,
+				"gross_amount":            json.Number(payout.GrossAmount),
+				"advance_deduction":       json.Number(payout.AdvanceDeduction),
+				"net_amount":              json.Number(payout.NetAmount),
+				"remaining_balance":       json.Number(payout.RemainingBalance),
+				"location":                payout.Location,
+				"employee_acknowledgment": payout.EmployeeAcknowledgment,
+				"paid_at":                 payout.PaidAt,
 			})
 		}
 		writeJSON(w, 200, items)
@@ -2944,12 +3040,18 @@ func (s *Server) payroll(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var input struct {
-			EmployeeID int64       `json:"employee_id"`
-			Gross      json.Number `json:"gross_amount"`
-			Location   string      `json:"location"`
+			EmployeeID             int64       `json:"employee_id"`
+			Gross                  json.Number `json:"gross_amount"`
+			Location               string      `json:"location"`
+			EmployeeAcknowledgment string      `json:"employee_acknowledgment"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&input); err != nil || input.EmployeeID <= 0 {
 			writeJSON(w, 400, map[string]string{"error": "invalid payout"})
+			return
+		}
+		acknowledgment, validAcknowledgment := normalizeEmployeeAcknowledgment(input.EmployeeAcknowledgment)
+		if !validAcknowledgment {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "employee initials or acknowledgment are required (maximum 100 characters)"})
 			return
 		}
 		grossCents, err := parseCents(input.Gross.String())
@@ -3012,7 +3114,7 @@ func (s *Server) payroll(w http.ResponseWriter, r *http.Request) {
 		id, err := queries.CreatePayrollPayout(r.Context(), dbgen.CreatePayrollPayoutParams{
 			EmployeeID: input.EmployeeID, GrossCents: grossCents, DeductionCents: deductionCents,
 			NetCents: netCents, RemainingCents: remainingCents, ActorID: claims.UserID,
-			Location: input.Location,
+			Location: input.Location, EmployeeAcknowledgment: acknowledgment,
 		})
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not create payroll payout"})

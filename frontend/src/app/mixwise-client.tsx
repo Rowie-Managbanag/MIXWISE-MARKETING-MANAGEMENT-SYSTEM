@@ -143,11 +143,15 @@ type Advance = {
 };
 
 type PayrollPayout = {
+  id: number;
   employee: string;
   gross_amount: number;
   advance_deduction: number;
   net_amount: number;
+  remaining_balance: number;
   location: string;
+  employee_acknowledgment: string;
+  paid_at: string;
 };
 
 type OperationTab =
@@ -645,7 +649,7 @@ function Payroll({ user }: { user: User }) {
   const [employeeForm, setEmployeeForm] = useState({ name: "", role: "laborer", daily_rate: "" });
   const [attendanceForm, setAttendanceForm] = useState({ employee_id: "", out: false, half_day: false });
   const [advanceForm, setAdvanceForm] = useState({ employee_id: "", amount: "" });
-  const [payoutForm, setPayoutForm] = useState({ employee_id: "", gross_amount: "", location: "store" });
+  const [payoutForm, setPayoutForm] = useState({ employee_id: "", gross_amount: "", location: "store", employee_acknowledgment: "" });
   const [message, setMessage] = useState("");
   const load = () => {
     api<Employee[]>("/api/employees").then(setEmployees).catch(() => setEmployees([]));
@@ -658,6 +662,9 @@ function Payroll({ user }: { user: User }) {
     try {
       await api<unknown>(path, { method: "POST", body: JSON.stringify(body) });
       setMessage(success);
+      if (path === "/api/payroll") {
+        setPayoutForm((current) => ({ ...current, employee_id: "", gross_amount: "", employee_acknowledgment: "" }));
+      }
       load();
     } catch (err) { setMessage(errorMessage(err)); }
   };
@@ -727,13 +734,15 @@ function Payroll({ user }: { user: User }) {
         <DataTable headers={["Employee","Amount","Outstanding","Status","Requested by","Approved by","Disbursed by / location","Actions"]} rows={advanceRows} />
       </article>
       <div className={`two-column ${user.role === "owner" ? "" : "single-column"}`} style={{ marginTop: "16px" }}>
-        {user.role === "owner" && <article className="panel"><h2>Disburse salary</h2><form className="grid-form" onSubmit={(e) => { e.preventDefault(); submit("/api/payroll", { employee_id: Number(payoutForm.employee_id), gross_amount: Number(payoutForm.gross_amount), location: payoutForm.location }, "Salary payout disbursed."); }}>
+        {user.role === "owner" && <article className="panel"><h2>Disburse salary</h2><form className="grid-form" onSubmit={(e) => { e.preventDefault(); submit("/api/payroll", { employee_id: Number(payoutForm.employee_id), gross_amount: Number(payoutForm.gross_amount), location: payoutForm.location, employee_acknowledgment: payoutForm.employee_acknowledgment }, "Salary payout disbursed."); }}>
           <label>Employee<select required value={payoutForm.employee_id} onChange={(e) => setPayoutForm({ ...payoutForm, employee_id: e.target.value })}><option value="">Select employee</option>{employees.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
           <label>Gross wages to settle<input required type="number" min="0.01" step="0.01" value={payoutForm.gross_amount} onChange={(e) => setPayoutForm({ ...payoutForm, gross_amount: e.target.value })} /></label>
           <label>Cash drawer<select required value={payoutForm.location} onChange={(e) => setPayoutForm({ ...payoutForm, location: e.target.value })}><option value="warehouse">Warehouse</option><option value="store">Store</option></select></label>
+          <label>Employee initials / acknowledgment<input required maxLength={100} value={payoutForm.employee_acknowledgment} onChange={(e) => setPayoutForm({ ...payoutForm, employee_acknowledgment: e.target.value })} /></label>
+          <p className="form-hint">Have the employee enter their initials at payout; this acknowledgment is saved with the payroll record.</p>
           <button type="submit">Disburse payout</button>
         </form></article>}
-        <article className="panel"><h2>Recent payouts</h2><DataTable headers={["Employee","Gross","Deductions","Net","Location"]} rows={payouts.map((p) => [p.employee,`₱${p.gross_amount}`,`₱${p.advance_deduction}`,`₱${p.net_amount}`,p.location || "—"])} /></article>
+        <article className="panel"><h2>Recent payouts</h2><DataTable headers={["Employee","Gross","Deductions","Net","Location","Initials / acknowledgment","Paid at"]} rows={payouts.map((p) => [p.employee,`₱${p.gross_amount}`,`₱${p.advance_deduction}`,`₱${p.net_amount}`,p.location || "—",p.employee_acknowledgment || "—",new Date(p.paid_at).toLocaleString()])} /></article>
       </div>
       {message && <p className="form-message" style={{ margin: "16px 0" }}>{message}</p>}
     </section>
@@ -743,6 +752,7 @@ function Payroll({ user }: { user: User }) {
 function Operations({ user }: { user: User }) {
   const [tab, setTab] = useState<OperationTab>("customers");
   const [data, setData] = useState<OperationRecord[]>([]);
+  const [cashAudits, setCashAudits] = useState<OperationRecord[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrderRecord[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [suppliers, setSuppliers] = useState<Array<{ id: number; name: string }>>([]);
@@ -755,6 +765,9 @@ function Operations({ user }: { user: User }) {
   const [receivingItems, setReceivingItems] = useState<PurchaseReceiptItemForm[]>([]);
   const [auditingShiftId, setAuditingShiftId] = useState<number | null>(null);
   const [ownerAuditCounts, setOwnerAuditCounts] = useState<Record<string, string>>(emptyCashCounts);
+  const [activeAuditLocation, setActiveAuditLocation] = useState("store");
+  const [activeAuditCounts, setActiveAuditCounts] = useState<Record<string, string>>(emptyCashCounts);
+  const [selectedShiftReport, setSelectedShiftReport] = useState<OperationRecord | null>(null);
   const [editingCustomerId, setEditingCustomerId] = useState<number | null>(null);
   const [editingSupplierId, setEditingSupplierId] = useState<number | null>(null);
   const [message, setMessage] = useState("");
@@ -766,6 +779,11 @@ function Operations({ user }: { user: User }) {
     } else {
       api<OperationRecord[]>(endpoints[tab]).then(setData).catch(() => setData([]));
       setPurchaseOrders([]);
+    }
+    if (tab === "shifts" && user.role === "owner") {
+      api<OperationRecord[]>("/api/cash-audits").then(setCashAudits).catch(() => setCashAudits([]));
+    } else {
+      setCashAudits([]);
     }
     api<Product[]>("/api/products").then(setProducts).catch(() => setProducts([]));
     api<Array<{ id: number; name: string }>>("/api/suppliers").then(setSuppliers).catch(() => setSuppliers([]));
@@ -825,6 +843,21 @@ function Operations({ user }: { user: User }) {
       setMessage(`Owner audit saved. Expected: ₱${result.expected_cash}, recounted: ₱${result.actual_cash}, difference: ₱${result.cash_discrepancy}.`);
       setAuditingShiftId(null);
       setOwnerAuditCounts(emptyCashCounts());
+      load();
+    } catch (err) { setMessage(errorMessage(err)); }
+  };
+  const submitActiveCashAudit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    try {
+      const result = await api<{ expected_cash: number; actual_cash: number; cash_discrepancy: number }>("/api/cash-audits", {
+        method: "POST",
+        body: JSON.stringify({
+          location: activeAuditLocation,
+          cash_counts: Object.fromEntries(CASH_DENOMINATIONS.map(({ key }) => [key, Number(activeAuditCounts[key] || 0)])),
+        }),
+      });
+      setMessage(`Active drawer audit saved. Expected: ₱${result.expected_cash}, counted: ₱${result.actual_cash}, difference: ₱${result.cash_discrepancy}.`);
+      setActiveAuditCounts(emptyCashCounts());
       load();
     } catch (err) { setMessage(errorMessage(err)); }
   };
@@ -913,7 +946,41 @@ function Operations({ user }: { user: User }) {
       load();
     } catch (err) { setMessage(errorMessage(err)); }
   };
-  const tabs: Array<[OperationTab, string]> = [["customers","Customers"],["suppliers","Suppliers"],["supplier-prices","Supplier prices"],["stock-ledger","Stock ledger"],["purchases","Purchasing"],["returns","Bottle refunds"],["damaged","Damaged"],["deliveries","Deliveries"],["shifts","Shift close"],["expenses","Petty cash"]];
+  const exportShiftReport = (shift: OperationRecord) => {
+    const reportRows = [
+      ["Shift report", "Mixwise Marketing"],
+      ["Shift ID", shift.id],
+      ["Location", shift.location],
+      ["Cashier", shift.cashier],
+      ["Closed at", shift.closed_at],
+      ["Status", shift.status],
+      ["Expected cash", Number(shift.expected_cash || 0).toFixed(2)],
+      ["Cashier counted", Number(shift.actual_cash || 0).toFixed(2)],
+      ["Cash discrepancy", Number(shift.cash_discrepancy || 0).toFixed(2)],
+      ["Inventory discrepancy", Number(shift.inventory_discrepancy || 0).toFixed(2)],
+      ["Cashier denomination counts", JSON.stringify(shift.cash_counts ?? {})],
+      ["Owner actual cash", Number(shift.owner_actual_cash || 0).toFixed(2)],
+      ["Owner cash discrepancy", Number(shift.owner_cash_discrepancy || 0).toFixed(2)],
+      ["Owner denomination counts", JSON.stringify(shift.owner_cash_counts ?? {})],
+      ["Audited by", shift.owner_audited_by || "—"],
+      ["Audited at", shift.owner_audited_at || "—"],
+    ];
+    const csv = reportRows.map((row) => row.map((value) => `"${String(value ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
+    const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `mixwise-shift-${shift.id}-report.csv`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  };
+  const printShiftReport = () => {
+    const cleanup = () => document.body.classList.remove("printing-shift-report");
+    document.body.classList.add("printing-shift-report");
+    window.addEventListener("afterprint", cleanup, { once: true });
+    window.print();
+  };
+  const tabs: Array<[OperationTab, string]> = [["customers","Customers"],["suppliers","Suppliers"],["supplier-prices","Supplier prices"],["stock-ledger","Stock ledger"],["purchases","Purchasing"],["returns","Bottle refunds"],["damaged","Damaged"],["deliveries","Deliveries"],["shifts","Shift close & reports"],["expenses","Petty cash"]];
   const visibleTabs = tabs.filter(([id]) =>
     (id !== "purchases" && id !== "supplier-prices" && id !== "stock-ledger")
     || user.role === "owner"
@@ -960,7 +1027,7 @@ function Operations({ user }: { user: User }) {
     returns: ["Location","Product","Quantity","Refund","Receipt ID"],
     damaged: ["Location","Product","Quantity","Cost"],
     deliveries: ["Sale","Customer","Destination","Driver","Status","Dispatched","Confirmed", ...(user.role === "owner" || user.role === "warehouse_cashier" ? ["Actions"] : [])],
-    shifts: ["Location","Expected","Cashier actual","Cashier counts", ...(user.role === "owner" ? ["Owner recount","Owner difference","Owner counts","Audited by","Audited at"] : []), "Status","Discrepancy", ...(user.role === "owner" ? ["Actions"] : [])], expenses: ["Location","Purpose","Amount"]
+    shifts: ["Location","Expected","Cashier actual","Cashier counts", ...(user.role === "owner" ? ["Owner recount","Owner difference","Owner counts","Audited by","Audited at"] : []), "Status","Discrepancy","Shift report", ...(user.role === "owner" ? ["Actions"] : [])], expenses: ["Location","Purpose","Amount"]
   };
   const purchaseRows = purchaseOrders.map((order) => {
     const canApprove = user.role === "owner" && order.status === "awaiting_approval";
@@ -1025,6 +1092,10 @@ function Operations({ user }: { user: User }) {
       const auditAction = user.role !== "owner" || shiftId === null || d.status !== "closed"
         ? "—"
         : <button type="button" onClick={() => startOwnerCashAudit(shiftId)}>{audited ? "Recount cash" : "Owner audit"}</button>;
+      const reportAction = shiftId === null ? "—" : <div className="table-actions">
+        <button type="button" onClick={() => setSelectedShiftReport(d)}>View</button>
+        <button type="button" className="secondary" onClick={() => exportShiftReport(d)}>CSV</button>
+      </div>;
       return [
         d.location, `₱${d.expected_cash}`, `₱${d.actual_cash}`, JSON.stringify(d.cash_counts),
         ...(user.role === "owner" ? [
@@ -1035,6 +1106,7 @@ function Operations({ user }: { user: User }) {
           audited ? new Date(String(d.owner_audited_at)).toLocaleString() : "—",
         ] : []),
         d.status, `₱${d.cash_discrepancy}`,
+        reportAction,
         ...(user.role === "owner" ? [auditAction] : []),
       ];
     }
@@ -1044,9 +1116,50 @@ function Operations({ user }: { user: User }) {
     <label>{label}{options ? <select value={String(form[name] ?? "")} onChange={(e) => setForm({ ...form, [name]: e.target.value })}><option value="">Select</option>{options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select> : <input type={type} value={String(form[name] ?? "")} onChange={(e) => setForm({ ...form, [name]: e.target.value })} />}</label>
   );
   return (
-    <section>
+    <section className="operations-page">
       <div className="page-heading"><div><p className="eyebrow">Operations</p><h1>{tabs.find((t) => t[0] === tab)?.[1]}</h1></div></div>
       <div className="operation-tabs">{visibleTabs.map(([id,label]) => <button key={id} className={tab === id ? "active" : ""} onClick={() => { setTab(id); setForm({}); setPurchaseItems([{ product_id: "", ordered_quantity: "", unit_cost: "" }]); setReceivingPurchaseId(null); setReceivingItems([]); setAuditingShiftId(null); setOwnerAuditCounts(emptyCashCounts()); setEditingCustomerId(null); setEditingSupplierId(null); setMessage(""); }}>{label}</button>)}</div>
+      {tab === "shifts" && selectedShiftReport && <article className="panel shift-report-print" style={{ marginTop: "16px" }}>
+        <div className="page-heading"><div><p className="eyebrow">Shift #{selectedShiftReport.id}</p><h2>Shift reconciliation report</h2></div><div className="no-print report-actions">
+          <button type="button" onClick={printShiftReport}>Print report</button>
+          <button type="button" className="secondary" onClick={() => exportShiftReport(selectedShiftReport)}>Export CSV</button>
+          <button type="button" className="secondary" onClick={() => setSelectedShiftReport(null)}>Close</button>
+        </div></div>
+        <dl className="shift-report-details">
+          <div><dt>Location</dt><dd>{selectedShiftReport.location}</dd></div>
+          <div><dt>Cashier</dt><dd>{selectedShiftReport.cashier || "—"}</dd></div>
+          <div><dt>Closed at</dt><dd>{selectedShiftReport.closed_at ? new Date(String(selectedShiftReport.closed_at)).toLocaleString() : "—"}</dd></div>
+          <div><dt>Status</dt><dd>{selectedShiftReport.status}</dd></div>
+          <div><dt>Expected cash</dt><dd>₱{Number(selectedShiftReport.expected_cash || 0).toFixed(2)}</dd></div>
+          <div><dt>Cashier counted</dt><dd>₱{Number(selectedShiftReport.actual_cash || 0).toFixed(2)}</dd></div>
+          <div><dt>Cash difference</dt><dd>₱{Number(selectedShiftReport.cash_discrepancy || 0).toFixed(2)}</dd></div>
+          <div><dt>Inventory difference</dt><dd>{Number(selectedShiftReport.inventory_discrepancy || 0)}</dd></div>
+          <div><dt>Owner recount</dt><dd>{selectedShiftReport.owner_audited_at ? `₱${Number(selectedShiftReport.owner_actual_cash || 0).toFixed(2)}` : "Not audited"}</dd></div>
+          <div><dt>Owner cash difference</dt><dd>{selectedShiftReport.owner_audited_at ? `₱${Number(selectedShiftReport.owner_cash_discrepancy || 0).toFixed(2)}` : "—"}</dd></div>
+          <div><dt>Audited by / at</dt><dd>{selectedShiftReport.owner_audited_at ? `${selectedShiftReport.owner_audited_by} · ${new Date(String(selectedShiftReport.owner_audited_at)).toLocaleString()}` : "—"}</dd></div>
+        </dl>
+        <div className="two-column">
+          <div><h3>Cashier denomination count</h3><pre>{JSON.stringify(selectedShiftReport.cash_counts ?? {}, null, 2)}</pre></div>
+          <div><h3>Owner denomination recount</h3><pre>{JSON.stringify(selectedShiftReport.owner_cash_counts ?? {}, null, 2)}</pre></div>
+        </div>
+      </article>}
+      {tab === "shifts" && user.role === "owner" && <div className="two-column" style={{ marginTop: "16px" }}>
+        <article className="panel"><h2>Unannounced cash drawer count</h2>
+          <p>Records an independent count without closing a shift. Expected cash is calculated from today’s recorded sales, expenses, refunds, advances, and payroll; opening float is not included.</p>
+          <form className="grid-form" onSubmit={submitActiveCashAudit}>
+            <label>Cash drawer<select required value={activeAuditLocation} onChange={(e) => setActiveAuditLocation(e.target.value)}><option value="store">Store</option><option value="warehouse">Warehouse</option></select></label>
+            {CASH_DENOMINATIONS.map(({ key, label }) => <label key={key}>{label} count<input required type="number" min="0" step="1" value={activeAuditCounts[key]} onChange={(e) => setActiveAuditCounts({ ...activeAuditCounts, [key]: e.target.value })} /></label>)}
+            <button type="submit">Save independent count</button>
+          </form>
+        </article>
+        <article className="panel"><h2>Recent independent cash audits</h2>
+          <DataTable headers={["Location","Expected","Counted","Difference","Denomination counts","Audited by","Audited at"]} rows={cashAudits.map((audit) => [
+            audit.location, `₱${audit.expected_cash}`, `₱${audit.actual_cash}`, `₱${audit.cash_discrepancy}`,
+            JSON.stringify(audit.cash_counts), audit.audited_by || "—",
+            audit.audited_at ? new Date(String(audit.audited_at)).toLocaleString() : "—",
+          ])} />
+        </article>
+      </div>}
       {tab === "shifts" && user.role === "owner" && auditingShiftId !== null && <article className="panel" style={{ marginTop: "16px" }}>
         <h2>Owner cash audit · Shift #{auditingShiftId}</h2>
         <p>Count the handed-over cash independently from the cashier’s close count.</p>
