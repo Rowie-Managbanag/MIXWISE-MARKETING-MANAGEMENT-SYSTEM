@@ -2416,10 +2416,17 @@ func (s *Server) reports(w http.ResponseWriter, r *http.Request) {
 	if filters.Location == "all" {
 		estimatedProfit = salesTotal - purchaseCost - payrollCost
 	}
+	startDate, endDate := "", ""
+	if filters.StartDate != nil {
+		startDate = filters.StartDate.Format("2006-01-02")
+	}
+	if filters.EndDate != nil {
+		endDate = filters.EndDate.Format("2006-01-02")
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"filters": map[string]any{
-			"start_date": filters.StartDate,
-			"end_date":   filters.EndDate,
+			"start_date": startDate,
+			"end_date":   endDate,
 			"location":   filters.Location,
 		},
 		"sales_total":      salesTotal,

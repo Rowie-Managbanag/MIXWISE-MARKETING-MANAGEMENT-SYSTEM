@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 func signedOwnerRequest(t *testing.T, secret []byte) *http.Request {
@@ -337,6 +338,13 @@ func TestParseReportFilters(t *testing.T) {
 				t.Fatal("parseReportFilters() unexpectedly succeeded")
 			}
 		})
+	}
+}
+
+func TestReportDateEncodesAsPostgresDate(t *testing.T) {
+	date := time.Date(2025, time.March, 18, 0, 0, 0, 0, time.UTC)
+	if _, err := pgtype.NewMap().Encode(pgtype.DateOID, pgtype.BinaryFormatCode, date, nil); err != nil {
+		t.Fatalf("pgx could not encode report date: %v", err)
 	}
 }
 
