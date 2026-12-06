@@ -416,16 +416,72 @@ function Operations() {
 }
 
 function Reports() {
+  const today = new Date();
+  const toDateInput = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  const initialFilters = {
+    start_date: toDateInput(new Date(today.getFullYear(), today.getMonth(), 1)),
+    end_date: toDateInput(today),
+    location: "all",
+  };
+  const [filters, setFilters] = useState(initialFilters);
+  const [appliedFilters, setAppliedFilters] = useState(initialFilters);
   const [report, setReport] = useState(null);
-  useEffect(() => api("/api/reports").then(setReport).catch(() => setReport(null)), []);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setReport(null);
+    setError("");
+    api(`/api/reports?${new URLSearchParams(appliedFilters)}`)
+      .then((result) => { if (active) setReport(result); })
+      .catch((err) => { if (active) { setReport(null); setError(err.message); } })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [appliedFilters]);
+  const exportCSV = () => {
+    if (!report) return;
+    const rows = [
+      ["Report", "Mixwise Marketing"],
+      ["Start date", appliedFilters.start_date || "All"],
+      ["End date", appliedFilters.end_date || "All"],
+      ["Location", appliedFilters.location],
+      ["Sales total", Number(report.sales_total).toFixed(2)],
+      ["Purchase cost", Number(report.purchase_cost).toFixed(2)],
+      ["Payroll cost (not location-allocated)", Number(report.payroll_cost).toFixed(2)],
+      ["Estimated profit", report.estimated_profit == null ? "Unavailable for location-filtered reports" : Number(report.estimated_profit).toFixed(2)],
+      [],
+      ["Product", "Units sold"],
+      ...(report.product_movement || []).map((item) => [item.product, item.units_sold]),
+    ];
+    const csv = rows.map((row) => row.map((value) => `"${String(value ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
+    const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `mixwise-report-${appliedFilters.start_date || "all"}-${appliedFilters.end_date || "all"}-${appliedFilters.location}.csv`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  };
   return (
-    <section><div className="page-heading"><div><p className="eyebrow">Reports</p><h1>Owner reports</h1></div></div>
+    <section className="reports-page"><div className="page-heading"><div><p className="eyebrow">Reports</p><h1>Owner reports</h1></div>
+      <div className="report-actions no-print"><button type="button" disabled={!report} onClick={exportCSV}>Export CSV</button><button type="button" onClick={() => window.print()}>Print</button></div>
+    </div>
+      <form className="report-filters no-print" onSubmit={(event) => { event.preventDefault(); setAppliedFilters({ ...filters }); }}>
+        <label>Start date<input required type="date" value={filters.start_date} onChange={(event) => setFilters({ ...filters, start_date: event.target.value })} /></label>
+        <label>End date<input required type="date" value={filters.end_date} onChange={(event) => setFilters({ ...filters, end_date: event.target.value })} /></label>
+        <label>Location<select value={filters.location} onChange={(event) => setFilters({ ...filters, location: event.target.value })}><option value="all">All locations</option><option value="store">Store</option><option value="warehouse">Warehouse</option></select></label>
+        <button type="submit">{loading ? "Updating..." : "Apply filters"}</button>
+      </form>
+      <p className="report-scope">Showing {appliedFilters.start_date} through {appliedFilters.end_date} · {appliedFilters.location === "all" ? "all locations" : appliedFilters.location}</p>
+      {error && <p className="error" role="alert">{error}</p>}
       <div className="stats-grid">
-        <StatCard label="Daily sales" value={report ? `₱${Number(report.daily_sales).toLocaleString()}` : "—"} tone="green" />
-        <StatCard label="Monthly sales" value={report ? `₱${Number(report.monthly_sales).toLocaleString()}` : "—"} tone="blue" />
-        <StatCard label="Purchase cost" value={report ? `₱${Number(report.monthly_purchase_cost).toLocaleString()}` : "—"} tone="amber" />
-        <StatCard label="Estimated profit" value={report ? `₱${Number(report.estimated_profit).toLocaleString()}` : "—"} tone="violet" />
+        <StatCard label="Sales total" value={report ? `₱${Number(report.sales_total).toLocaleString()}` : "—"} tone="green" />
+        <StatCard label="Purchase cost" value={report ? `₱${Number(report.purchase_cost).toLocaleString()}` : "—"} tone="amber" />
+        <StatCard label="Payroll cost (all locations)" value={report ? `₱${Number(report.payroll_cost).toLocaleString()}` : "—"} tone="blue" />
+        <StatCard label="Estimated profit" value={!report ? "—" : report.estimated_profit == null ? "N/A" : `₱${Number(report.estimated_profit).toLocaleString()}`} tone="violet" />
       </div>
+      <p className="report-note">Payroll is not attributed to a location. Estimated profit is shown only when all locations are selected; store reports exclude warehouse purchases.</p>
       <article className="panel"><h2>Product movement</h2><DataTable headers={["Product","Units sold"]} rows={(report?.product_movement || []).map((m) => [m.product,m.units_sold])} /></article>
     </section>
   );

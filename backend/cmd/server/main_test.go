@@ -296,6 +296,50 @@ func TestCalculateBottleRefundCents(t *testing.T) {
 	}
 }
 
+func TestParseReportFilters(t *testing.T) {
+	now := time.Date(2025, time.March, 18, 12, 0, 0, 0, time.UTC)
+
+	filters, err := parseReportFilters("2025-03-01", "2025-03-15", "store", now)
+	if err != nil {
+		t.Fatalf("parseReportFilters() error = %v", err)
+	}
+	if filters.StartDate == nil || filters.StartDate.Format("2006-01-02") != "2025-03-01" {
+		t.Fatalf("unexpected start date: %v", filters.StartDate)
+	}
+	if filters.EndDate == nil || filters.EndDate.Format("2006-01-02") != "2025-03-15" {
+		t.Fatalf("unexpected end date: %v", filters.EndDate)
+	}
+	if filters.Location != "store" {
+		t.Fatalf("location = %q, want store", filters.Location)
+	}
+
+	defaults, err := parseReportFilters("", "", "", now)
+	if err != nil {
+		t.Fatalf("parseReportFilters() default error = %v", err)
+	}
+	if defaults.StartDate == nil || defaults.StartDate.Format("2006-01-02") != "2025-03-01" ||
+		defaults.EndDate == nil || defaults.EndDate.Format("2006-01-02") != "2025-03-18" {
+		t.Fatalf("unexpected default range: %+v", defaults)
+	}
+
+	for _, test := range []struct {
+		name     string
+		start    string
+		end      string
+		location string
+	}{
+		{name: "invalid start date", start: "2025-02-30", end: "2025-03-01", location: "all"},
+		{name: "end before start", start: "2025-03-02", end: "2025-03-01", location: "all"},
+		{name: "invalid location", start: "2025-03-01", end: "2025-03-18", location: "office"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := parseReportFilters(test.start, test.end, test.location, now); err == nil {
+				t.Fatal("parseReportFilters() unexpectedly succeeded")
+			}
+		})
+	}
+}
+
 func TestAdvanceRolePermissions(t *testing.T) {
 	tests := []struct {
 		role   string

@@ -186,6 +186,52 @@ func calculateBottleRefundCents(depositPerBottle int64, quantity int) (int64, er
 	return depositPerBottle * int64(quantity), nil
 }
 
+type reportFilters struct {
+	StartDate *time.Time
+	EndDate   *time.Time
+	Location  string
+}
+
+func parseReportFilters(startText, endText, location string, now time.Time) (reportFilters, error) {
+	if location == "" {
+		location = "all"
+	}
+	if location != "all" && location != "store" && location != "warehouse" {
+		return reportFilters{}, fmt.Errorf("location must be all, store, or warehouse")
+	}
+
+	filters := reportFilters{Location: location}
+	parseDate := func(value string) (*time.Time, error) {
+		if value == "" {
+			return nil, nil
+		}
+		date, err := time.Parse("2006-01-02", value)
+		if err != nil || date.Format("2006-01-02") != value {
+			return nil, fmt.Errorf("dates must use YYYY-MM-DD format")
+		}
+		return &date, nil
+	}
+	var err error
+	filters.StartDate, err = parseDate(startText)
+	if err != nil {
+		return reportFilters{}, err
+	}
+	filters.EndDate, err = parseDate(endText)
+	if err != nil {
+		return reportFilters{}, err
+	}
+	if filters.StartDate == nil && filters.EndDate == nil {
+		start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+		end := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+		filters.StartDate = &start
+		filters.EndDate = &end
+	}
+	if filters.StartDate != nil && filters.EndDate != nil && filters.EndDate.Before(*filters.StartDate) {
+		return reportFilters{}, fmt.Errorf("end date cannot be before start date")
+	}
+	return filters, nil
+}
+
 func main() {
 	databaseURL := env("DATABASE_URL", "postgres://mixwise:mixwise@localhost:5432/mixwise?sslmode=disable")
 	db, err := pgxpool.New(context.Background(), databaseURL)
@@ -2283,35 +2329,104 @@ func (s *Server) payroll(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) reports(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 		return
 	}
-	var dailySales, monthlySales, purchaseCost, payrollCost float64
-	_ = s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(total),0) FROM sales WHERE created_at::date=CURRENT_DATE`).Scan(&dailySales)
-	_ = s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(total),0) FROM sales WHERE date_trunc('month',created_at)=date_trunc('month',CURRENT_DATE)`).Scan(&monthlySales)
-	_ = s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(total_cost),0) FROM purchase_orders WHERE status='completed' AND date_trunc('month',created_at)=date_trunc('month',CURRENT_DATE)`).Scan(&purchaseCost)
-	_ = s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(net_amount),0) FROM payroll_payouts WHERE date_trunc('month',paid_at)=date_trunc('month',CURRENT_DATE)`).Scan(&payrollCost)
-	rows, err := s.db.Query(r.Context(), `SELECT p.name,COALESCE(SUM(si.quantity),0) AS units FROM sale_items si JOIN products p ON p.id=si.product_id GROUP BY p.name ORDER BY units DESC`)
+	filters, err := parseReportFilters(
+		r.URL.Query().Get("start_date"),
+		r.URL.Query().Get("end_date"),
+		r.URL.Query().Get("location"),
+		time.Now(),
+	)
 	if err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	var startParam, endParam any
+	if filters.StartDate != nil {
+		startParam = *filters.StartDate
+	}
+	if filters.EndDate != nil {
+		endParam = *filters.EndDate
+	}
+	var salesTotal, purchaseCost, payrollCost float64
+	if err := s.db.QueryRow(r.Context(), `
+		SELECT COALESCE(SUM(total),0)
+		FROM sales
+		WHERE status='completed'
+		  AND ($1::date IS NULL OR created_at >= $1::date)
+		  AND ($2::date IS NULL OR created_at < $2::date + INTERVAL '1 day')
+		  AND ($3::text='all' OR location=$3)
+	`, startParam, endParam, filters.Location).Scan(&salesTotal); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not calculate filtered sales"})
+		return
+	}
+	if err := s.db.QueryRow(r.Context(), `
+		SELECT COALESCE(SUM(total_cost),0)
+		FROM purchase_orders
+		WHERE status='completed'
+		  AND ($1::date IS NULL OR COALESCE(received_at,created_at) >= $1::date)
+		  AND ($2::date IS NULL OR COALESCE(received_at,created_at) < $2::date + INTERVAL '1 day')
+		  AND ($3::text='all' OR $3='warehouse')
+	`, startParam, endParam, filters.Location).Scan(&purchaseCost); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not calculate filtered purchase costs"})
+		return
+	}
+	if err := s.db.QueryRow(r.Context(), `
+		SELECT COALESCE(SUM(net_amount),0)
+		FROM payroll_payouts
+		WHERE ($1::date IS NULL OR paid_at >= $1::date)
+		  AND ($2::date IS NULL OR paid_at < $2::date + INTERVAL '1 day')
+	`, startParam, endParam).Scan(&payrollCost); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not calculate filtered payroll costs"})
+		return
+	}
+	rows, err := s.db.Query(r.Context(), `
+		SELECT p.name,COALESCE(SUM(si.quantity),0) AS units
+		FROM sale_items si
+		JOIN products p ON p.id=si.product_id
+		JOIN sales s ON s.id=si.sale_id
+		WHERE s.status='completed'
+		  AND ($1::date IS NULL OR s.created_at >= $1::date)
+		  AND ($2::date IS NULL OR s.created_at < $2::date + INTERVAL '1 day')
+		  AND ($3::text='all' OR s.location=$3)
+		GROUP BY p.id,p.name
+		ORDER BY units DESC,p.name
+	`, startParam, endParam, filters.Location)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load filtered product movement"})
 		return
 	}
 	defer rows.Close()
-	movement := []map[string]any{}
+	movement := make([]map[string]any, 0)
 	for rows.Next() {
 		var name string
 		var units int64
-		if err := rows.Scan(&name, &units); err == nil {
-			movement = append(movement, map[string]any{"product": name, "units_sold": units})
+		if err := rows.Scan(&name, &units); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read filtered product movement"})
+			return
 		}
+		movement = append(movement, map[string]any{"product": name, "units_sold": units})
 	}
-	writeJSON(w, 200, map[string]any{
-		"daily_sales":           dailySales,
-		"monthly_sales":         monthlySales,
-		"monthly_purchase_cost": purchaseCost,
-		"monthly_payroll_cost":  payrollCost,
-		"estimated_profit":      monthlySales - purchaseCost - payrollCost,
-		"product_movement":      movement,
+	if err := rows.Err(); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read filtered product movement"})
+		return
+	}
+	var estimatedProfit any
+	if filters.Location == "all" {
+		estimatedProfit = salesTotal - purchaseCost - payrollCost
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"filters": map[string]any{
+			"start_date": filters.StartDate,
+			"end_date":   filters.EndDate,
+			"location":   filters.Location,
+		},
+		"sales_total":      salesTotal,
+		"purchase_cost":    purchaseCost,
+		"payroll_cost":     payrollCost,
+		"estimated_profit": estimatedProfit,
+		"product_movement": movement,
 	})
 }
 

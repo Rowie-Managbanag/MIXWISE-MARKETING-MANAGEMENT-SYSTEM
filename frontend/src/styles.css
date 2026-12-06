@@ -74,6 +74,12 @@ td { padding: 13px 12px; border-top: 1px solid #edf1ef; font-size: 14px; }
 .operation-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
 .operation-tabs button { height: 36px; background: #edf2ef; color: #53665e; }
 .operation-tabs button.active { background: #1d5a43; color: white; }
+.report-actions { display: flex; gap: 8px; }
+.report-actions button:disabled { opacity: .5; cursor: not-allowed; }
+.report-filters { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); align-items: end; gap: 16px; margin-bottom: 16px; }
+.report-filters button { height: 44px; }
+.report-note { color: #71827c; font-size: 13px; }
+.report-scope { color: #53665e; font-size: 13px; font-weight: 700; }
 label input[type="checkbox"] { width: 16px; height: 16px; margin-right: 8px; box-shadow: none; }
 
 @media (max-width: 900px) {
@@ -83,4 +89,14 @@ label input[type="checkbox"] { width: 16px; height: 16px; margin-right: 8px; box
   .logout { margin-top: 16px; }
   .stats-grid { grid-template-columns: repeat(2,1fr); }
   .two-column { grid-template-columns: 1fr; }
+  .report-filters { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+
+@media print {
+  @page { margin: 16mm; }
+  body { background: white; }
+  .app-shell { display: block; min-height: 0; }
+  .app-shell aside, .topbar, .no-print { display: none !important; }
+  .content section { padding: 0; }
+  .panel, .stat-card { break-inside: avoid; box-shadow: none; }
 }
