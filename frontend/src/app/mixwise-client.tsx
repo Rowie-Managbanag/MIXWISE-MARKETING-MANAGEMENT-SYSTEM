@@ -21,6 +21,26 @@ type Product = {
   bottle_deposit: number;
 };
 
+type Customer = {
+  id: number;
+  name: string;
+  phone: string;
+  suki_discount: number;
+};
+
+type SaleItemForm = {
+  product_id: string;
+  quantity: string;
+  returned_bottles: string;
+};
+
+type SaleForm = {
+  sale_type: "retail" | "wholesale";
+  location: "store" | "warehouse";
+  customer_id: string;
+  items: SaleItemForm[];
+};
+
 type DashboardStats = {
   today_sales: number;
   month_sales: number;
@@ -324,21 +344,42 @@ function Inventory({ user }: { user: User }) {
   );
 }
 
-function Sales() {
+function Sales({ user }: { user: User }) {
   const [sales, setSales] = useState<Sale[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
-  const [form, setForm] = useState({ sale_type: "retail", location: "store", product_id: "", quantity: "1", returned_bottles: "0" });
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [form, setForm] = useState<SaleForm>({
+    sale_type: "retail", location: "store", customer_id: "",
+    items: [{ product_id: "", quantity: "1", returned_bottles: "0" }],
+  });
   const [message, setMessage] = useState("");
-  const load = () => { api<Sale[]>("/api/sales").then(setSales).catch(() => setSales([])); api<Product[]>("/api/products").then(setProducts).catch(() => setProducts([])); };
-  useEffect(() => { load(); }, []);
+  const load = () => {
+    api<Sale[]>("/api/sales").then(setSales).catch(() => setSales([]));
+    api<Product[]>("/api/products").then(setProducts).catch(() => setProducts([]));
+    if (user.role === "owner" || user.role === "warehouse_cashier") {
+      api<Customer[]>("/api/customers").then(setCustomers).catch(() => setCustomers([]));
+    }
+  };
+  useEffect(() => { load(); }, [user.role]);
+  const updateItem = (index: number, field: keyof SaleItemForm, value: string) => {
+    setForm((current) => ({
+      ...current,
+      items: current.items.map((item, itemIndex) => itemIndex === index ? { ...item, [field]: value } : item),
+    }));
+  };
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     try {
       await api<unknown>("/api/sales", { method: "POST", body: JSON.stringify({
         sale_type: form.sale_type,
         location: form.location,
+        customer_id: form.sale_type === "wholesale" && form.customer_id ? Number(form.customer_id) : undefined,
         paid: true,
-        items: [{ product_id: Number(form.product_id), quantity: Number(form.quantity), returned_bottles: Number(form.returned_bottles) }],
+        items: form.items.map((item) => ({
+          product_id: Number(item.product_id),
+          quantity: Number(item.quantity),
+          returned_bottles: Number(item.returned_bottles),
+        })),
       }) });
       setMessage("Sale completed.");
       load();
@@ -349,11 +390,16 @@ function Sales() {
       <div className="page-heading"><div><p className="eyebrow">Transactions</p><h1>Sales</h1></div></div>
       <div className="two-column">
         <article className="panel"><h2>New sale</h2><form className="grid-form" onSubmit={submit}>
-          <label>Sale type<select value={form.sale_type} onChange={(e) => setForm({ ...form, sale_type: e.target.value })}><option value="retail">Retail</option><option value="wholesale">Wholesale</option></select></label>
-          <label>Location<select value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })}><option value="store">Store</option><option value="warehouse">Warehouse</option></select></label>
-          <label>Product<select required value={form.product_id} onChange={(e) => setForm({ ...form, product_id: e.target.value })}><option value="">Select product</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-          <label>Quantity<input required type="number" min="1" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} /></label>
-          <label>Returned bottles<input type="number" min="0" value={form.returned_bottles} onChange={(e) => setForm({ ...form, returned_bottles: e.target.value })} /></label>
+          <label>Sale type<select value={form.sale_type} onChange={(e) => setForm({ ...form, sale_type: e.target.value === "wholesale" ? "wholesale" : "retail" })}><option value="retail">Retail</option><option value="wholesale">Wholesale</option></select></label>
+          <label>Location<select value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value === "warehouse" ? "warehouse" : "store" })}><option value="store">Store</option><option value="warehouse">Warehouse</option></select></label>
+          {form.sale_type === "wholesale" && (user.role === "owner" || user.role === "warehouse_cashier") && <label>Wholesale customer<select value={form.customer_id} onChange={(e) => setForm({ ...form, customer_id: e.target.value })}><option value="">Standard wholesale pricing</option>{customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name} ({customer.suki_discount}% suki)</option>)}</select></label>}
+          {form.items.map((item, index) => <div className="transfer-item-row" key={index}>
+            <label>Product<select required value={item.product_id} onChange={(e) => updateItem(index, "product_id", e.target.value)}><option value="">Select product</option>{products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}</select></label>
+            <label>Quantity<input required type="number" min="1" value={item.quantity} onChange={(e) => updateItem(index, "quantity", e.target.value)} /></label>
+            <label>Returned bottles<input type="number" min="0" value={item.returned_bottles} onChange={(e) => updateItem(index, "returned_bottles", e.target.value)} /></label>
+            {form.items.length > 1 && <button type="button" className="remove-transfer-item" onClick={() => setForm((current) => ({ ...current, items: current.items.filter((_, itemIndex) => itemIndex !== index) }))}>Remove</button>}
+          </div>)}
+          <button type="button" className="add-transfer-item" onClick={() => setForm((current) => ({ ...current, items: [...current.items, { product_id: "", quantity: "1", returned_bottles: "0" }] }))}>Add another product</button>
           <button type="submit">Complete sale</button>
         </form>{message && <p className="form-message">{message}</p>}</article>
         <article className="panel"><h2>Recent sales</h2><DataTable headers={["Sale ID","Type","Location","Total","Status"]} rows={sales.map((s) => [s.id,s.sale_type,s.location,`₱${Number(s.total).toLocaleString()}`,s.status])} /></article>
@@ -656,7 +702,7 @@ function App() {
       <main className="content">
         <header className="topbar"><span>{user.role.replace("_"," ").replace("_"," ")}</span><div className="avatar">{user.name.charAt(0)}</div></header>
         {page === "dashboard" && <Dashboard />}
-        {page === "sales" && <Sales />}
+        {page === "sales" && <Sales user={user} />}
         {page === "inventory" && <Inventory user={user} />}
         {page === "products" && <Products />}
         {page === "operations" && <Operations />}
