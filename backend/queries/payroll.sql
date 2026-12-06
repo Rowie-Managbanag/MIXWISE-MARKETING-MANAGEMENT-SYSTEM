@@ -34,3 +34,61 @@ SELECT
 FROM payroll_payouts pp
 JOIN employees e ON e.id = pp.employee_id
 ORDER BY pp.paid_at DESC;
+
+-- name: CreateAdvanceRequest :one
+INSERT INTO advances (employee_id, amount, status, requested_by, requested_at)
+SELECT id, sqlc.arg(amount_cents)::bigint::numeric / 100, 'pending', sqlc.arg(requested_by)::bigint, NOW()
+FROM employees
+WHERE id = sqlc.arg(employee_id)::bigint
+  AND active = true
+RETURNING id;
+
+-- name: LockAdvanceStatus :one
+SELECT status
+FROM advances
+WHERE id = sqlc.arg(id)::bigint
+FOR UPDATE;
+
+-- name: ApproveAdvance :exec
+UPDATE advances
+SET status = 'approved', approved_by = sqlc.arg(actor_id)::bigint, approved_at = NOW()
+WHERE id = sqlc.arg(id)::bigint
+  AND status = 'pending';
+
+-- name: RejectAdvance :exec
+UPDATE advances
+SET
+    status = 'rejected',
+    rejected_by = sqlc.arg(actor_id)::bigint,
+    rejected_at = NOW(),
+    rejection_reason = sqlc.arg(reason)::text
+WHERE id = sqlc.arg(id)::bigint
+  AND status = 'pending';
+
+-- name: GetAdvanceEmployee :one
+SELECT employee_id
+FROM advances
+WHERE id = sqlc.arg(id)::bigint;
+
+-- name: LockEmployeeWageBalance :one
+SELECT wage_balance::text AS wage_balance
+FROM employees
+WHERE id = sqlc.arg(employee_id)::bigint
+FOR UPDATE;
+
+-- name: LockAdvanceAmountStatus :one
+SELECT amount::text AS amount, status
+FROM advances
+WHERE id = sqlc.arg(id)::bigint
+FOR UPDATE;
+
+-- name: DeductAdvanceFromWageBalance :exec
+UPDATE employees
+SET wage_balance = wage_balance - sqlc.arg(amount_cents)::bigint::numeric / 100
+WHERE id = sqlc.arg(employee_id)::bigint;
+
+-- name: MarkAdvanceDisbursed :exec
+UPDATE advances
+SET status = 'disbursed', disbursed_by = sqlc.arg(actor_id)::bigint, disbursed_at = NOW()
+WHERE id = sqlc.arg(id)::bigint
+  AND status = 'approved';

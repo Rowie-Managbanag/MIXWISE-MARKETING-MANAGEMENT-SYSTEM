@@ -14,6 +14,8 @@ type Querier interface {
 	AddStoreInventory(ctx context.Context, arg AddStoreInventoryParams) error
 	AddWarehouseInventory(ctx context.Context, arg AddWarehouseInventoryParams) error
 	AdjustInventoryForDamage(ctx context.Context, arg AdjustInventoryForDamageParams) (int64, error)
+	ApproveAdvance(ctx context.Context, arg ApproveAdvanceParams) error
+	CreateAdvanceRequest(ctx context.Context, arg CreateAdvanceRequestParams) (int64, error)
 	CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) error
 	CreateBottleReturn(ctx context.Context, arg CreateBottleReturnParams) (int64, error)
 	CreateCustomer(ctx context.Context, arg CreateCustomerParams) (int64, error)
@@ -32,10 +34,12 @@ type Querier interface {
 	CreateStockTransfer(ctx context.Context, requestedBy int64) (int64, error)
 	CreateSupplier(ctx context.Context, arg CreateSupplierParams) (int64, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (int64, error)
+	DeductAdvanceFromWageBalance(ctx context.Context, arg DeductAdvanceFromWageBalanceParams) error
 	EnsureOwner(ctx context.Context, passwordHash string) error
 	GetActiveAdvanceBalance(ctx context.Context) (float64, error)
 	GetActiveCustomerDiscount(ctx context.Context, customerID int64) (float64, error)
 	GetActiveUser(ctx context.Context, id int64) (GetActiveUserRow, error)
+	GetAdvanceEmployee(ctx context.Context, id int64) (int64, error)
 	GetInventoryUnits(ctx context.Context) (float64, error)
 	GetMonthSales(ctx context.Context) (float64, error)
 	GetReportPayrollCost(ctx context.Context, arg GetReportPayrollCostParams) (float64, error)
@@ -68,10 +72,15 @@ type Querier interface {
 	ListSuppliers(ctx context.Context) ([]ListSuppliersRow, error)
 	ListUsers(ctx context.Context) ([]ListUsersRow, error)
 	LoadStockTransferItems(ctx context.Context, transferID int64) ([]LoadStockTransferItemsRow, error)
+	LockAdvanceAmountStatus(ctx context.Context, id int64) (LockAdvanceAmountStatusRow, error)
+	LockAdvanceStatus(ctx context.Context, id int64) (string, error)
+	LockEmployeeWageBalance(ctx context.Context, employeeID int64) (string, error)
 	LockSaleReceipt(ctx context.Context, saleID int64) (LockSaleReceiptRow, error)
+	MarkAdvanceDisbursed(ctx context.Context, arg MarkAdvanceDisbursedParams) error
 	MarkStockTransferReceived(ctx context.Context, arg MarkStockTransferReceivedParams) error
 	MarkStockTransferReleased(ctx context.Context, arg MarkStockTransferReleasedParams) error
 	RecordAttendance(ctx context.Context, employeeID int64) error
+	RejectAdvance(ctx context.Context, arg RejectAdvanceParams) error
 	RejectStockTransfer(ctx context.Context, arg RejectStockTransferParams) error
 	ReleaseWarehouseInventory(ctx context.Context, arg ReleaseWarehouseInventoryParams) (int32, error)
 	UpdateInventoryForSale(ctx context.Context, arg UpdateInventoryForSaleParams) error

@@ -1934,14 +1934,11 @@ func (s *Server) requestAdvance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	var id int64
-	err = tx.QueryRow(r.Context(), `
-		INSERT INTO advances(employee_id,amount,status,requested_by,requested_at)
-		SELECT id,$2::numeric/100,'pending',$3,NOW() FROM employees
-		WHERE id=$1 AND active=true
-		RETURNING id
-	`, input.EmployeeID, amountCents, claims.UserID).Scan(&id)
-	if err == pgx.ErrNoRows {
+	queries := dbgen.New(tx)
+	id, err := queries.CreateAdvanceRequest(r.Context(), dbgen.CreateAdvanceRequestParams{
+		AmountCents: amountCents, RequestedBy: claims.UserID, EmployeeID: input.EmployeeID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "active employee not found"})
 		return
 	}
@@ -1949,10 +1946,10 @@ func (s *Server) requestAdvance(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not create cash advance request"})
 		return
 	}
-	if _, err = tx.Exec(r.Context(), `
-		INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details)
-		VALUES($1,'requested','cash_advance',$2,'cash advance approval requested')
-	`, claims.UserID, id); err != nil {
+	if err = queries.CreateAuditLog(r.Context(), dbgen.CreateAuditLogParams{
+		ActorID: claims.UserID, Action: "requested", EntityType: "cash_advance",
+		EntityID: id, Details: "cash advance approval requested",
+	}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record cash advance audit"})
 		return
 	}
@@ -2012,9 +2009,9 @@ func (s *Server) decideAdvance(w http.ResponseWriter, r *http.Request, approve b
 		return
 	}
 	defer tx.Rollback(r.Context())
-	var currentStatus string
-	err = tx.QueryRow(r.Context(), `SELECT status FROM advances WHERE id=$1 FOR UPDATE`, id).Scan(&currentStatus)
-	if err == pgx.ErrNoRows {
+	queries := dbgen.New(tx)
+	currentStatus, err := queries.LockAdvanceStatus(r.Context(), id)
+	if errors.Is(err, pgx.ErrNoRows) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "cash advance not found"})
 		return
 	}
@@ -2027,15 +2024,13 @@ func (s *Server) decideAdvance(w http.ResponseWriter, r *http.Request, approve b
 		return
 	}
 	if approve {
-		_, err = tx.Exec(r.Context(), `
-			UPDATE advances SET status='approved',approved_by=$1,approved_at=NOW()
-			WHERE id=$2 AND status='pending'
-		`, claims.UserID, id)
+		err = queries.ApproveAdvance(r.Context(), dbgen.ApproveAdvanceParams{
+			ActorID: claims.UserID, ID: id,
+		})
 	} else {
-		_, err = tx.Exec(r.Context(), `
-			UPDATE advances SET status='rejected',rejected_by=$1,rejected_at=NOW(),rejection_reason=$2
-			WHERE id=$3 AND status='pending'
-		`, claims.UserID, reason, id)
+		err = queries.RejectAdvance(r.Context(), dbgen.RejectAdvanceParams{
+			ActorID: claims.UserID, Reason: reason, ID: id,
+		})
 	}
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update cash advance"})
@@ -2045,10 +2040,10 @@ func (s *Server) decideAdvance(w http.ResponseWriter, r *http.Request, approve b
 	if !approve {
 		details = reason
 	}
-	if _, err = tx.Exec(r.Context(), `
-		INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details)
-		VALUES($1,$2,'cash_advance',$3,$4)
-	`, claims.UserID, status, id, details); err != nil {
+	if err = queries.CreateAuditLog(r.Context(), dbgen.CreateAuditLogParams{
+		ActorID: claims.UserID, Action: status, EntityType: "cash_advance",
+		EntityID: id, Details: details,
+	}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record cash advance audit"})
 		return
 	}
@@ -2083,9 +2078,9 @@ func (s *Server) disburseAdvance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	var employeeID int64
-	err = tx.QueryRow(r.Context(), `SELECT employee_id FROM advances WHERE id=$1`, id).Scan(&employeeID)
-	if err == pgx.ErrNoRows {
+	queries := dbgen.New(tx)
+	employeeID, err := queries.GetAdvanceEmployee(r.Context(), id)
+	if errors.Is(err, pgx.ErrNoRows) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "cash advance not found"})
 		return
 	}
@@ -2093,23 +2088,21 @@ func (s *Server) disburseAdvance(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load cash advance"})
 		return
 	}
-	var wageBalance string
-	err = tx.QueryRow(r.Context(), `SELECT wage_balance::text FROM employees WHERE id=$1 FOR UPDATE`, employeeID).Scan(&wageBalance)
+	wageBalance, err := queries.LockEmployeeWageBalance(r.Context(), employeeID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not lock employee wage balance"})
 		return
 	}
-	var advanceAmountText, status string
-	err = tx.QueryRow(r.Context(), `SELECT amount::text,status FROM advances WHERE id=$1 FOR UPDATE`, id).Scan(&advanceAmountText, &status)
+	advance, err := queries.LockAdvanceAmountStatus(r.Context(), id)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not lock cash advance"})
 		return
 	}
-	if status != "approved" {
+	if advance.Status != "approved" {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "only approved advances can be disbursed"})
 		return
 	}
-	advanceAmountCents, err := parseCents(advanceAmountText)
+	advanceAmountCents, err := parseCents(advance.Amount)
 	if err != nil || advanceAmountCents <= 0 {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cash advance amount is invalid"})
 		return
@@ -2118,23 +2111,22 @@ func (s *Server) disburseAdvance(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "employee wage balance is invalid"})
 		return
 	}
-	if _, err = tx.Exec(r.Context(), `
-		UPDATE employees SET wage_balance=wage_balance-$1::numeric/100 WHERE id=$2
-	`, advanceAmountCents, employeeID); err != nil {
+	if err = queries.DeductAdvanceFromWageBalance(r.Context(), dbgen.DeductAdvanceFromWageBalanceParams{
+		AmountCents: advanceAmountCents, EmployeeID: employeeID,
+	}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update employee wage balance"})
 		return
 	}
-	if _, err = tx.Exec(r.Context(), `
-		UPDATE advances SET status='disbursed',disbursed_by=$1,disbursed_at=NOW()
-		WHERE id=$2 AND status='approved'
-	`, claims.UserID, id); err != nil {
+	if err = queries.MarkAdvanceDisbursed(r.Context(), dbgen.MarkAdvanceDisbursedParams{
+		ActorID: claims.UserID, ID: id,
+	}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record advance disbursement"})
 		return
 	}
-	if _, err = tx.Exec(r.Context(), `
-		INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details)
-		VALUES($1,'disbursed','cash_advance',$2,'cash advance disbursed and applied to wage balance')
-	`, claims.UserID, id); err != nil {
+	if err = queries.CreateAuditLog(r.Context(), dbgen.CreateAuditLogParams{
+		ActorID: claims.UserID, Action: "disbursed", EntityType: "cash_advance",
+		EntityID: id, Details: "cash advance disbursed and applied to wage balance",
+	}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record cash advance audit"})
 		return
 	}

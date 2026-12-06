@@ -11,6 +11,74 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const approveAdvance = `-- name: ApproveAdvance :exec
+UPDATE advances
+SET status = 'approved', approved_by = $1::bigint, approved_at = NOW()
+WHERE id = $2::bigint
+  AND status = 'pending'
+`
+
+type ApproveAdvanceParams struct {
+	ActorID int64 `json:"actor_id"`
+	ID      int64 `json:"id"`
+}
+
+func (q *Queries) ApproveAdvance(ctx context.Context, arg ApproveAdvanceParams) error {
+	_, err := q.db.Exec(ctx, approveAdvance, arg.ActorID, arg.ID)
+	return err
+}
+
+const createAdvanceRequest = `-- name: CreateAdvanceRequest :one
+INSERT INTO advances (employee_id, amount, status, requested_by, requested_at)
+SELECT id, $1::bigint::numeric / 100, 'pending', $2::bigint, NOW()
+FROM employees
+WHERE id = $3::bigint
+  AND active = true
+RETURNING id
+`
+
+type CreateAdvanceRequestParams struct {
+	AmountCents int64 `json:"amount_cents"`
+	RequestedBy int64 `json:"requested_by"`
+	EmployeeID  int64 `json:"employee_id"`
+}
+
+func (q *Queries) CreateAdvanceRequest(ctx context.Context, arg CreateAdvanceRequestParams) (int64, error) {
+	row := q.db.QueryRow(ctx, createAdvanceRequest, arg.AmountCents, arg.RequestedBy, arg.EmployeeID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const deductAdvanceFromWageBalance = `-- name: DeductAdvanceFromWageBalance :exec
+UPDATE employees
+SET wage_balance = wage_balance - $1::bigint::numeric / 100
+WHERE id = $2::bigint
+`
+
+type DeductAdvanceFromWageBalanceParams struct {
+	AmountCents int64 `json:"amount_cents"`
+	EmployeeID  int64 `json:"employee_id"`
+}
+
+func (q *Queries) DeductAdvanceFromWageBalance(ctx context.Context, arg DeductAdvanceFromWageBalanceParams) error {
+	_, err := q.db.Exec(ctx, deductAdvanceFromWageBalance, arg.AmountCents, arg.EmployeeID)
+	return err
+}
+
+const getAdvanceEmployee = `-- name: GetAdvanceEmployee :one
+SELECT employee_id
+FROM advances
+WHERE id = $1::bigint
+`
+
+func (q *Queries) GetAdvanceEmployee(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRow(ctx, getAdvanceEmployee, id)
+	var employee_id int64
+	err := row.Scan(&employee_id)
+	return employee_id, err
+}
+
 const listCashAdvances = `-- name: ListCashAdvances :many
 SELECT
     a.id,
@@ -138,4 +206,90 @@ func (q *Queries) ListPayrollPayouts(ctx context.Context) ([]ListPayrollPayoutsR
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockAdvanceAmountStatus = `-- name: LockAdvanceAmountStatus :one
+SELECT amount::text AS amount, status
+FROM advances
+WHERE id = $1::bigint
+FOR UPDATE
+`
+
+type LockAdvanceAmountStatusRow struct {
+	Amount string `json:"amount"`
+	Status string `json:"status"`
+}
+
+func (q *Queries) LockAdvanceAmountStatus(ctx context.Context, id int64) (LockAdvanceAmountStatusRow, error) {
+	row := q.db.QueryRow(ctx, lockAdvanceAmountStatus, id)
+	var i LockAdvanceAmountStatusRow
+	err := row.Scan(&i.Amount, &i.Status)
+	return i, err
+}
+
+const lockAdvanceStatus = `-- name: LockAdvanceStatus :one
+SELECT status
+FROM advances
+WHERE id = $1::bigint
+FOR UPDATE
+`
+
+func (q *Queries) LockAdvanceStatus(ctx context.Context, id int64) (string, error) {
+	row := q.db.QueryRow(ctx, lockAdvanceStatus, id)
+	var status string
+	err := row.Scan(&status)
+	return status, err
+}
+
+const lockEmployeeWageBalance = `-- name: LockEmployeeWageBalance :one
+SELECT wage_balance::text AS wage_balance
+FROM employees
+WHERE id = $1::bigint
+FOR UPDATE
+`
+
+func (q *Queries) LockEmployeeWageBalance(ctx context.Context, employeeID int64) (string, error) {
+	row := q.db.QueryRow(ctx, lockEmployeeWageBalance, employeeID)
+	var wage_balance string
+	err := row.Scan(&wage_balance)
+	return wage_balance, err
+}
+
+const markAdvanceDisbursed = `-- name: MarkAdvanceDisbursed :exec
+UPDATE advances
+SET status = 'disbursed', disbursed_by = $1::bigint, disbursed_at = NOW()
+WHERE id = $2::bigint
+  AND status = 'approved'
+`
+
+type MarkAdvanceDisbursedParams struct {
+	ActorID int64 `json:"actor_id"`
+	ID      int64 `json:"id"`
+}
+
+func (q *Queries) MarkAdvanceDisbursed(ctx context.Context, arg MarkAdvanceDisbursedParams) error {
+	_, err := q.db.Exec(ctx, markAdvanceDisbursed, arg.ActorID, arg.ID)
+	return err
+}
+
+const rejectAdvance = `-- name: RejectAdvance :exec
+UPDATE advances
+SET
+    status = 'rejected',
+    rejected_by = $1::bigint,
+    rejected_at = NOW(),
+    rejection_reason = $2::text
+WHERE id = $3::bigint
+  AND status = 'pending'
+`
+
+type RejectAdvanceParams struct {
+	ActorID int64  `json:"actor_id"`
+	Reason  string `json:"reason"`
+	ID      int64  `json:"id"`
+}
+
+func (q *Queries) RejectAdvance(ctx context.Context, arg RejectAdvanceParams) error {
+	_, err := q.db.Exec(ctx, rejectAdvance, arg.ActorID, arg.Reason, arg.ID)
+	return err
 }
