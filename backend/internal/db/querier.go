@@ -24,6 +24,7 @@ type Querier interface {
 	CreateDamagedStock(ctx context.Context, arg CreateDamagedStockParams) (int64, error)
 	CreateDelivery(ctx context.Context, arg CreateDeliveryParams) (int64, error)
 	CreateEmployee(ctx context.Context, arg CreateEmployeeParams) error
+	CreateInventoryCountAudit(ctx context.Context, arg CreateInventoryCountAuditParams) (int64, error)
 	CreatePayrollPayout(ctx context.Context, arg CreatePayrollPayoutParams) (int64, error)
 	CreatePettyExpense(ctx context.Context, arg CreatePettyExpenseParams) error
 	CreateProduct(ctx context.Context, arg CreateProductParams) error
@@ -38,9 +39,11 @@ type Querier interface {
 	CreateSupplier(ctx context.Context, arg CreateSupplierParams) (int64, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (int64, error)
 	DeductAdvanceFromWageBalance(ctx context.Context, arg DeductAdvanceFromWageBalanceParams) error
+	EnsureInventoryCountRow(ctx context.Context, arg EnsureInventoryCountRowParams) error
 	EnsureOwner(ctx context.Context, passwordHash string) error
 	GetActiveAdvanceBalance(ctx context.Context) (float64, error)
 	GetActiveCustomerDiscount(ctx context.Context, customerID int64) (float64, error)
+	GetActiveProductForInventoryCount(ctx context.Context, productID int64) (int64, error)
 	GetActiveUser(ctx context.Context, id int64) (GetActiveUserRow, error)
 	GetAdvanceEmployee(ctx context.Context, id int64) (int64, error)
 	GetInventoryUnits(ctx context.Context) (float64, error)
@@ -67,6 +70,7 @@ type Querier interface {
 	ListDeliveries(ctx context.Context) ([]ListDeliveriesRow, error)
 	ListEmployees(ctx context.Context) ([]ListEmployeesRow, error)
 	ListInventory(ctx context.Context) ([]ListInventoryRow, error)
+	ListInventoryCountAudits(ctx context.Context) ([]ListInventoryCountAuditsRow, error)
 	ListPayrollPayouts(ctx context.Context) ([]ListPayrollPayoutsRow, error)
 	ListPurchaseOrders(ctx context.Context) ([]ListPurchaseOrdersRow, error)
 	ListRecentExpenses(ctx context.Context) ([]ListRecentExpensesRow, error)
@@ -79,6 +83,7 @@ type Querier interface {
 	LockAdvanceAmountStatus(ctx context.Context, id int64) (LockAdvanceAmountStatusRow, error)
 	LockAdvanceStatus(ctx context.Context, id int64) (string, error)
 	LockEmployeeWageBalance(ctx context.Context, employeeID int64) (string, error)
+	LockInventoryCountQuantity(ctx context.Context, arg LockInventoryCountQuantityParams) (int32, error)
 	LockOutstandingAdvances(ctx context.Context, employeeID int64) ([]LockOutstandingAdvancesRow, error)
 	LockSaleReceipt(ctx context.Context, saleID int64) (LockSaleReceiptRow, error)
 	MarkAdvanceDisbursed(ctx context.Context, arg MarkAdvanceDisbursedParams) error

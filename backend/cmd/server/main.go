@@ -308,6 +308,7 @@ func main() {
 	register("/api/dashboard", s.cors(s.requireAuth(s.dashboard)))
 	register("/api/products", s.cors(s.requireAuth(s.products)))
 	register("/api/inventory", s.cors(s.requireAuth(s.inventory)))
+	register("/api/inventory-counts", s.cors(s.requireAuth(s.requireRole("owner", s.inventoryCounts))))
 	register("/api/sales", s.cors(s.requireAuth(s.sales)))
 	register("/api/transfers", s.cors(s.requireAuth(s.transfers)))
 	register("/api/transfers/:id/release", s.cors(s.requireAuth(s.releaseTransfer)))
@@ -647,6 +648,102 @@ func (s *Server) inventory(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, 200, items)
+}
+
+func (s *Server) inventoryCounts(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		rows, err := s.queries.ListInventoryCountAudits(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load inventory count audits"})
+			return
+		}
+		items := make([]map[string]any, 0, len(rows))
+		for _, row := range rows {
+			items = append(items, map[string]any{
+				"id": row.ID, "location": row.Location, "product": row.Product,
+				"system_quantity": row.SystemQuantity, "physical_quantity": row.PhysicalQuantity,
+				"discrepancy": row.Discrepancy, "recorded_by": row.RecordedBy,
+				"created_at": row.CreatedAt,
+			})
+		}
+		writeJSON(w, http.StatusOK, items)
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	var input struct {
+		Location         string `json:"location"`
+		ProductID        int64  `json:"product_id"`
+		PhysicalQuantity int64  `json:"physical_quantity"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&input); err != nil ||
+		(input.Location != "store" && input.Location != "warehouse") ||
+		input.ProductID <= 0 || input.PhysicalQuantity < 0 || input.PhysicalQuantity > math.MaxInt32 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "valid location, product, and physical quantity are required"})
+		return
+	}
+	claims, ok := claimsFromRequest(r, s.secret)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	tx, err := s.db.Begin(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not start inventory count"})
+		return
+	}
+	defer tx.Rollback(r.Context())
+	queries := dbgen.New(tx)
+	if _, err = queries.GetActiveProductForInventoryCount(r.Context(), input.ProductID); errors.Is(err, pgx.ErrNoRows) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "active product not found"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not validate product"})
+		return
+	}
+	if err = queries.EnsureInventoryCountRow(r.Context(), dbgen.EnsureInventoryCountRowParams{
+		Location: input.Location, ProductID: input.ProductID,
+	}); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not prepare inventory count"})
+		return
+	}
+	systemQuantity, err := queries.LockInventoryCountQuantity(r.Context(), dbgen.LockInventoryCountQuantityParams{
+		Location: input.Location, ProductID: input.ProductID,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load recorded stock quantity"})
+		return
+	}
+	discrepancy := input.PhysicalQuantity - int64(systemQuantity)
+	id, err := queries.CreateInventoryCountAudit(r.Context(), dbgen.CreateInventoryCountAuditParams{
+		Location: input.Location, ProductID: input.ProductID,
+		SystemQuantity: int64(systemQuantity), PhysicalQuantity: input.PhysicalQuantity,
+		Discrepancy: discrepancy, RecordedBy: claims.UserID,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save inventory count"})
+		return
+	}
+	details := fmt.Sprintf("%s stock count for product %d: system %d, physical %d, discrepancy %+d",
+		input.Location, input.ProductID, systemQuantity, input.PhysicalQuantity, discrepancy)
+	if err = queries.CreateAuditLog(r.Context(), dbgen.CreateAuditLogParams{
+		ActorID: claims.UserID, Action: "counted", EntityType: "inventory_count",
+		EntityID: id, Details: details,
+	}); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record inventory count audit"})
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save inventory count"})
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"id": id, "system_quantity": systemQuantity,
+		"physical_quantity": input.PhysicalQuantity, "discrepancy": discrepancy,
+	})
 }
 
 func (s *Server) sales(w http.ResponseWriter, r *http.Request) {

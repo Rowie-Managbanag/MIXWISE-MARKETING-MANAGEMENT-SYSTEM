@@ -7,7 +7,77 @@ package db
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const createInventoryCountAudit = `-- name: CreateInventoryCountAudit :one
+INSERT INTO inventory_count_audits (
+    location, product_id, system_quantity, physical_quantity, discrepancy, recorded_by
+)
+VALUES (
+    $1::text,
+    $2::bigint,
+    $3::bigint::integer,
+    $4::bigint::integer,
+    $5::bigint::integer,
+    $6::bigint
+)
+RETURNING id
+`
+
+type CreateInventoryCountAuditParams struct {
+	Location         string `json:"location"`
+	ProductID        int64  `json:"product_id"`
+	SystemQuantity   int64  `json:"system_quantity"`
+	PhysicalQuantity int64  `json:"physical_quantity"`
+	Discrepancy      int64  `json:"discrepancy"`
+	RecordedBy       int64  `json:"recorded_by"`
+}
+
+func (q *Queries) CreateInventoryCountAudit(ctx context.Context, arg CreateInventoryCountAuditParams) (int64, error) {
+	row := q.db.QueryRow(ctx, createInventoryCountAudit,
+		arg.Location,
+		arg.ProductID,
+		arg.SystemQuantity,
+		arg.PhysicalQuantity,
+		arg.Discrepancy,
+		arg.RecordedBy,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const ensureInventoryCountRow = `-- name: EnsureInventoryCountRow :exec
+INSERT INTO inventory (location, product_id, quantity, empty_bottles)
+VALUES ($1::text, $2::bigint, 0, 0)
+ON CONFLICT (location, product_id) DO NOTHING
+`
+
+type EnsureInventoryCountRowParams struct {
+	Location  string `json:"location"`
+	ProductID int64  `json:"product_id"`
+}
+
+func (q *Queries) EnsureInventoryCountRow(ctx context.Context, arg EnsureInventoryCountRowParams) error {
+	_, err := q.db.Exec(ctx, ensureInventoryCountRow, arg.Location, arg.ProductID)
+	return err
+}
+
+const getActiveProductForInventoryCount = `-- name: GetActiveProductForInventoryCount :one
+SELECT id
+FROM products
+WHERE id = $1::bigint
+  AND active = true
+`
+
+func (q *Queries) GetActiveProductForInventoryCount(ctx context.Context, productID int64) (int64, error) {
+	row := q.db.QueryRow(ctx, getActiveProductForInventoryCount, productID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
 
 const listInventory = `-- name: ListInventory :many
 SELECT
@@ -53,4 +123,81 @@ func (q *Queries) ListInventory(ctx context.Context) ([]ListInventoryRow, error)
 		return nil, err
 	}
 	return items, nil
+}
+
+const listInventoryCountAudits = `-- name: ListInventoryCountAudits :many
+SELECT
+    a.id,
+    a.location,
+    p.name AS product,
+    a.system_quantity,
+    a.physical_quantity,
+    a.discrepancy,
+    COALESCE(u.name, '') AS recorded_by,
+    a.created_at
+FROM inventory_count_audits a
+JOIN products p ON p.id = a.product_id
+LEFT JOIN users u ON u.id = a.recorded_by
+ORDER BY a.created_at DESC, a.id DESC
+LIMIT 100
+`
+
+type ListInventoryCountAuditsRow struct {
+	ID               int64              `json:"id"`
+	Location         string             `json:"location"`
+	Product          string             `json:"product"`
+	SystemQuantity   int32              `json:"system_quantity"`
+	PhysicalQuantity int32              `json:"physical_quantity"`
+	Discrepancy      int32              `json:"discrepancy"`
+	RecordedBy       string             `json:"recorded_by"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) ListInventoryCountAudits(ctx context.Context) ([]ListInventoryCountAuditsRow, error) {
+	rows, err := q.db.Query(ctx, listInventoryCountAudits)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListInventoryCountAuditsRow
+	for rows.Next() {
+		var i ListInventoryCountAuditsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Location,
+			&i.Product,
+			&i.SystemQuantity,
+			&i.PhysicalQuantity,
+			&i.Discrepancy,
+			&i.RecordedBy,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockInventoryCountQuantity = `-- name: LockInventoryCountQuantity :one
+SELECT quantity
+FROM inventory
+WHERE location = $1::text
+  AND product_id = $2::bigint
+FOR UPDATE
+`
+
+type LockInventoryCountQuantityParams struct {
+	Location  string `json:"location"`
+	ProductID int64  `json:"product_id"`
+}
+
+func (q *Queries) LockInventoryCountQuantity(ctx context.Context, arg LockInventoryCountQuantityParams) (int32, error) {
+	row := q.db.QueryRow(ctx, lockInventoryCountQuantity, arg.Location, arg.ProductID)
+	var quantity int32
+	err := row.Scan(&quantity)
+	return quantity, err
 }

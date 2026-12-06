@@ -57,6 +57,16 @@ type InventoryItem = {
   reorder_level: number;
 };
 
+type InventoryCountAudit = {
+  id: number;
+  location: string;
+  product: string;
+  system_quantity: number;
+  physical_quantity: number;
+  discrepancy: number;
+  recorded_by: string;
+};
+
 type StockTransfer = {
   id: number;
   items: Array<{ product: string; quantity: number }>;
@@ -293,15 +303,22 @@ function Inventory({ user }: { user: User }) {
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [transfers, setTransfers] = useState<StockTransfer[]>([]);
+  const [inventoryCounts, setInventoryCounts] = useState<InventoryCountAudit[]>([]);
   const [form, setForm] = useState({ items: [{ product_id: "", quantity: "1" }] });
+  const [countForm, setCountForm] = useState({ location: "warehouse", product_id: "", physical_quantity: "" });
   const [message, setMessage] = useState("");
   const lowStockItems = items.filter((item) => Number(item.quantity) <= Number(item.reorder_level));
   const load = () => {
     api<InventoryItem[]>("/api/inventory").then(setItems).catch(() => setItems([]));
     api<Product[]>("/api/products").then(setProducts).catch(() => setProducts([]));
     api<StockTransfer[]>("/api/transfers").then(setTransfers).catch(() => setTransfers([]));
+    if (user.role === "owner") {
+      api<InventoryCountAudit[]>("/api/inventory-counts")
+        .then(setInventoryCounts)
+        .catch((err: unknown) => setMessage(errorMessage(err)));
+    }
   };
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); }, [user.role]);
   const updateTransferItem = (index: number, field: "product_id" | "quantity", value: string) => {
     setForm((current) => ({
       ...current,
@@ -324,6 +341,21 @@ function Inventory({ user }: { user: User }) {
     try {
       await api<unknown>(`/api/transfers/${id}/${action}`, { method: "POST", body: JSON.stringify({}) });
       setMessage(success);
+      load();
+    } catch (err) { setMessage(errorMessage(err)); }
+  };
+  const recordInventoryCount = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    try {
+      const result = await api<{ system_quantity: number; physical_quantity: number; discrepancy: number }>("/api/inventory-counts", {
+        method: "POST",
+        body: JSON.stringify({
+          location: countForm.location,
+          product_id: Number(countForm.product_id),
+          physical_quantity: Number(countForm.physical_quantity),
+        }),
+      });
+      setMessage(`Count recorded. System: ${result.system_quantity}, physical: ${result.physical_quantity}, difference: ${result.discrepancy}.`);
       load();
     } catch (err) { setMessage(errorMessage(err)); }
   };
@@ -358,6 +390,19 @@ function Inventory({ user }: { user: User }) {
           {item.product} at {item.location}: {item.quantity} remaining (reorder level: {item.reorder_level})
         </li>)}</ul>
       </div>}
+      {user.role === "owner" && <article className="panel">
+        <h2>Physical stock audit</h2>
+        <form className="grid-form" onSubmit={recordInventoryCount}>
+          <label>Location<select value={countForm.location} onChange={(e) => setCountForm({ ...countForm, location: e.target.value })}><option value="warehouse">Warehouse</option><option value="store">Store</option></select></label>
+          <label>Product<select required value={countForm.product_id} onChange={(e) => setCountForm({ ...countForm, product_id: e.target.value })}><option value="">Select product</option>{products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}</select></label>
+          <label>Physical quantity<input required type="number" min="0" step="1" value={countForm.physical_quantity} onChange={(e) => setCountForm({ ...countForm, physical_quantity: e.target.value })} /></label>
+          <button type="submit">Record stock count</button>
+        </form>
+        <h3>Recent stock count audits</h3>
+        <DataTable headers={["Location","Product","System quantity","Physical quantity","Difference","Recorded by"]} rows={inventoryCounts.map((count) => [
+          count.location, count.product, count.system_quantity, count.physical_quantity, count.discrepancy, count.recorded_by,
+        ])} />
+      </article>}
       <div className={`two-column ${canRequestTransfer ? "" : "single-column"}`}>
         {canRequestTransfer && <article className="panel"><h2>Request stock transfer</h2><form className="grid-form" onSubmit={requestTransfer}>
           {form.items.map((item, index) => <div className="transfer-item-row" key={index}>

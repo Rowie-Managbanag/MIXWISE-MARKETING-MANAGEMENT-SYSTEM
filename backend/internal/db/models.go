@@ -108,6 +108,17 @@ type Inventory struct {
 	EmptyBottles int32  `json:"empty_bottles"`
 }
 
+type InventoryCountAudit struct {
+	ID               int64              `json:"id"`
+	Location         string             `json:"location"`
+	ProductID        int64              `json:"product_id"`
+	SystemQuantity   int32              `json:"system_quantity"`
+	PhysicalQuantity int32              `json:"physical_quantity"`
+	Discrepancy      int32              `json:"discrepancy"`
+	RecordedBy       pgtype.Int8        `json:"recorded_by"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+}
+
 type PayrollPayout struct {
 	ID               int64              `json:"id"`
 	EmployeeID       int64              `json:"employee_id"`
