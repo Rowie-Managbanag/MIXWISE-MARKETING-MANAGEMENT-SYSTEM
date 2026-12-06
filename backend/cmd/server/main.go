@@ -454,15 +454,21 @@ func (s *Server) audit(r *http.Request, action, entityType string, entityID int6
 	}
 }
 
-func (s *Server) recordStockTransaction(r *http.Request, tx pgx.Tx, location string, productID int64, transactionType string, quantity int, reference string, unitCost *float64) error {
+func (s *Server) recordStockTransaction(r *http.Request, queries dbgen.Querier, location string, productID int64, transactionType string, quantity int, reference string, unitCost *float64) error {
 	claims, ok := claimsFromRequest(r, s.secret)
-	var cashierID any
+	var cashierID pgtype.Int8
 	if ok {
-		cashierID = claims.UserID
+		cashierID = pgtype.Int8{Int64: claims.UserID, Valid: true}
 	}
-	_, err := tx.Exec(r.Context(), `INSERT INTO stock_transactions(location,product_id,type,quantity,reference,unit_cost,created_by) VALUES($1,$2,$3,$4,$5,$6,$7)`,
-		location, productID, transactionType, quantity, reference, unitCost, cashierID)
-	return err
+	var unitCostValue pgtype.Float8
+	if unitCost != nil {
+		unitCostValue = pgtype.Float8{Float64: *unitCost, Valid: true}
+	}
+	return queries.CreateStockTransaction(r.Context(), dbgen.CreateStockTransactionParams{
+		Location: location, ProductID: productID, TransactionType: transactionType,
+		Quantity: int64(quantity), Reference: reference, UnitCost: unitCostValue,
+		CreatedBy: cashierID,
+	})
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
@@ -738,7 +744,7 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, 500, map[string]string{"error": err.Error()})
 				return
 			}
-			if err = s.recordStockTransaction(r, tx, input.Location, item.id, "sale", -item.quantity, fmt.Sprintf("sale:%d", saleID), nil); err != nil {
+			if err = s.recordStockTransaction(r, dbgen.New(tx), input.Location, item.id, "sale", -item.quantity, fmt.Sprintf("sale:%d", saleID), nil); err != nil {
 				writeJSON(w, 500, map[string]string{"error": err.Error()})
 				return
 			}
@@ -962,7 +968,7 @@ func (s *Server) releaseTransfer(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update warehouse inventory"})
 			return
 		}
-		if err = s.recordStockTransaction(r, tx, "warehouse", item.ProductID, "transfer_out", -item.Quantity, reference, nil); err != nil {
+		if err = s.recordStockTransaction(r, dbgen.New(tx), "warehouse", item.ProductID, "transfer_out", -item.Quantity, reference, nil); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record warehouse movement"})
 			return
 		}
@@ -1042,7 +1048,7 @@ func (s *Server) receiveTransfer(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update store inventory"})
 			return
 		}
-		if err = s.recordStockTransaction(r, tx, "store", item.ProductID, "transfer_in", item.Quantity, reference, nil); err != nil {
+		if err = s.recordStockTransaction(r, dbgen.New(tx), "store", item.ProductID, "transfer_in", item.Quantity, reference, nil); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record store movement"})
 			return
 		}
@@ -1505,7 +1511,7 @@ func (s *Server) purchases(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			cost := item.UnitCost
-			if err = s.recordStockTransaction(r, tx, "warehouse", item.ProductID, "stock_in", sellable, fmt.Sprintf("purchase:%d", purchaseID), &cost); err != nil {
+			if err = s.recordStockTransaction(r, queries, "warehouse", item.ProductID, "stock_in", sellable, fmt.Sprintf("purchase:%d", purchaseID), &cost); err != nil {
 				writeJSON(w, 500, map[string]string{"error": err.Error()})
 				return
 			}
@@ -1727,7 +1733,7 @@ func (s *Server) damagedStock(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		unitCost := input.UnitCost
-		if err = s.recordStockTransaction(r, tx, input.Location, input.ProductID, "damage", -input.Quantity, fmt.Sprintf("damage:%d", id), &unitCost); err != nil {
+		if err = s.recordStockTransaction(r, dbgen.New(tx), input.Location, input.ProductID, "damage", -input.Quantity, fmt.Sprintf("damage:%d", id), &unitCost); err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}

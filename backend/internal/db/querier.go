@@ -20,6 +20,7 @@ type Querier interface {
 	CreatePurchaseOrder(ctx context.Context, arg CreatePurchaseOrderParams) (int64, error)
 	CreatePurchaseOrderItem(ctx context.Context, arg CreatePurchaseOrderItemParams) error
 	CreateShiftRecord(ctx context.Context, arg CreateShiftRecordParams) (int64, error)
+	CreateStockTransaction(ctx context.Context, arg CreateStockTransactionParams) error
 	CreateSupplier(ctx context.Context, arg CreateSupplierParams) (int64, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (int64, error)
 	EnsureOwner(ctx context.Context, passwordHash string) error

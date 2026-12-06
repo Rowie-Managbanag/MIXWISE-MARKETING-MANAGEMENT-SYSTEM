@@ -7,6 +7,8 @@ package db
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const addWarehouseInventory = `-- name: AddWarehouseInventory :exec
@@ -328,6 +330,50 @@ func (q *Queries) CreateShiftRecord(ctx context.Context, arg CreateShiftRecordPa
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const createStockTransaction = `-- name: CreateStockTransaction :exec
+INSERT INTO stock_transactions (
+    location,
+    product_id,
+    type,
+    quantity,
+    reference,
+    unit_cost,
+    created_by
+)
+VALUES (
+    $1,
+    $2::bigint,
+    $3,
+    $4::bigint::integer,
+    $5::text,
+    $6::double precision::numeric,
+    $7::bigint
+)
+`
+
+type CreateStockTransactionParams struct {
+	Location        string        `json:"location"`
+	ProductID       int64         `json:"product_id"`
+	TransactionType string        `json:"transaction_type"`
+	Quantity        int64         `json:"quantity"`
+	Reference       string        `json:"reference"`
+	UnitCost        pgtype.Float8 `json:"unit_cost"`
+	CreatedBy       pgtype.Int8   `json:"created_by"`
+}
+
+func (q *Queries) CreateStockTransaction(ctx context.Context, arg CreateStockTransactionParams) error {
+	_, err := q.db.Exec(ctx, createStockTransaction,
+		arg.Location,
+		arg.ProductID,
+		arg.TransactionType,
+		arg.Quantity,
+		arg.Reference,
+		arg.UnitCost,
+		arg.CreatedBy,
+	)
+	return err
 }
 
 const createSupplier = `-- name: CreateSupplier :one

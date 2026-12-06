@@ -181,3 +181,23 @@ VALUES (
     sqlc.arg(absorbed_cost)::double precision::numeric,
     sqlc.arg(recorded_by)::bigint
 );
+
+-- name: CreateStockTransaction :exec
+INSERT INTO stock_transactions (
+    location,
+    product_id,
+    type,
+    quantity,
+    reference,
+    unit_cost,
+    created_by
+)
+VALUES (
+    sqlc.arg(location),
+    sqlc.arg(product_id)::bigint,
+    sqlc.arg(transaction_type),
+    sqlc.arg(quantity)::bigint::integer,
+    sqlc.arg(reference)::text,
+    sqlc.narg(unit_cost)::double precision::numeric,
+    sqlc.narg(created_by)::bigint
+);
