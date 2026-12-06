@@ -11,6 +11,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addAttendanceWageBalance = `-- name: AddAttendanceWageBalance :exec
+UPDATE employees
+SET wage_balance = wage_balance + $1::bigint::numeric / 100
+WHERE id = $2::bigint
+`
+
+type AddAttendanceWageBalanceParams struct {
+	AmountCents int64 `json:"amount_cents"`
+	EmployeeID  int64 `json:"employee_id"`
+}
+
+func (q *Queries) AddAttendanceWageBalance(ctx context.Context, arg AddAttendanceWageBalanceParams) error {
+	_, err := q.db.Exec(ctx, addAttendanceWageBalance, arg.AmountCents, arg.EmployeeID)
+	return err
+}
+
 const addWarehouseInventory = `-- name: AddWarehouseInventory :exec
 INSERT INTO inventory (location, product_id, quantity, empty_bottles)
 VALUES ('warehouse', $1::bigint, $2::bigint::integer, 0)
@@ -47,6 +63,31 @@ func (q *Queries) AdjustInventoryForDamage(ctx context.Context, arg AdjustInvent
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const closeAttendance = `-- name: CloseAttendance :one
+UPDATE attendance a
+SET time_out = NOW(),
+    half_day = $1::boolean,
+    net_wage = e.daily_rate * CASE WHEN $1::boolean THEN 0.5 ELSE 1 END
+FROM employees e
+WHERE a.employee_id = e.id
+  AND a.employee_id = $2::bigint
+  AND a.work_date = CURRENT_DATE
+  AND a.time_out IS NULL
+RETURNING a.net_wage::text AS net_wage
+`
+
+type CloseAttendanceParams struct {
+	HalfDay    bool  `json:"half_day"`
+	EmployeeID int64 `json:"employee_id"`
+}
+
+func (q *Queries) CloseAttendance(ctx context.Context, arg CloseAttendanceParams) (string, error) {
+	row := q.db.QueryRow(ctx, closeAttendance, arg.HalfDay, arg.EmployeeID)
+	var net_wage string
+	err := row.Scan(&net_wage)
+	return net_wage, err
 }
 
 const createAuditLog = `-- name: CreateAuditLog :exec

@@ -1208,21 +1208,22 @@ func (s *Server) attendance(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer tx.Rollback(r.Context())
-		var netWage float64
-		err = tx.QueryRow(r.Context(), `
-			UPDATE attendance a
-			SET time_out=NOW(), half_day=$1,
-			    net_wage=e.daily_rate * CASE WHEN $1 THEN 0.5 ELSE 1 END
-			FROM employees e
-			WHERE a.employee_id=e.id AND a.employee_id=$2 AND a.work_date=CURRENT_DATE AND a.time_out IS NULL
-			RETURNING a.net_wage
-		`, input.HalfDay, input.EmployeeID).Scan(&netWage)
+		queries := dbgen.New(tx)
+		netWage, err := queries.CloseAttendance(r.Context(), dbgen.CloseAttendanceParams{
+			HalfDay: input.HalfDay, EmployeeID: input.EmployeeID,
+		})
 		if err != nil {
 			writeJSON(w, 400, map[string]string{"error": "no attendance time-in found for today"})
 			return
 		}
-		_, err = tx.Exec(r.Context(), `UPDATE employees SET wage_balance=wage_balance+$1 WHERE id=$2`, netWage, input.EmployeeID)
+		netWageCents, err := parseCents(netWage)
 		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": "attendance wage is invalid"})
+			return
+		}
+		if err = queries.AddAttendanceWageBalance(r.Context(), dbgen.AddAttendanceWageBalanceParams{
+			AmountCents: netWageCents, EmployeeID: input.EmployeeID,
+		}); err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}

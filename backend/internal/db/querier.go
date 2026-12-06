@@ -9,12 +9,14 @@ import (
 )
 
 type Querier interface {
+	AddAttendanceWageBalance(ctx context.Context, arg AddAttendanceWageBalanceParams) error
 	AddEmptyBottleInventory(ctx context.Context, arg AddEmptyBottleInventoryParams) error
 	AddStockTransferItem(ctx context.Context, arg AddStockTransferItemParams) (int64, error)
 	AddStoreInventory(ctx context.Context, arg AddStoreInventoryParams) error
 	AddWarehouseInventory(ctx context.Context, arg AddWarehouseInventoryParams) error
 	AdjustInventoryForDamage(ctx context.Context, arg AdjustInventoryForDamageParams) (int64, error)
 	ApproveAdvance(ctx context.Context, arg ApproveAdvanceParams) error
+	CloseAttendance(ctx context.Context, arg CloseAttendanceParams) (string, error)
 	CreateAdvanceRequest(ctx context.Context, arg CreateAdvanceRequestParams) (int64, error)
 	CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) error
 	CreateBottleReturn(ctx context.Context, arg CreateBottleReturnParams) (int64, error)

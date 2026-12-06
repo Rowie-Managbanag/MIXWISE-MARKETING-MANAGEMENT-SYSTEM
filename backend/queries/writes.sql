@@ -74,6 +74,23 @@ VALUES (sqlc.arg(employee_id)::bigint, CURRENT_DATE, NOW())
 ON CONFLICT (employee_id, work_date)
 DO UPDATE SET time_in = COALESCE(attendance.time_in, EXCLUDED.time_in);
 
+-- name: CloseAttendance :one
+UPDATE attendance a
+SET time_out = NOW(),
+    half_day = sqlc.arg(half_day)::boolean,
+    net_wage = e.daily_rate * CASE WHEN sqlc.arg(half_day)::boolean THEN 0.5 ELSE 1 END
+FROM employees e
+WHERE a.employee_id = e.id
+  AND a.employee_id = sqlc.arg(employee_id)::bigint
+  AND a.work_date = CURRENT_DATE
+  AND a.time_out IS NULL
+RETURNING a.net_wage::text AS net_wage;
+
+-- name: AddAttendanceWageBalance :exec
+UPDATE employees
+SET wage_balance = wage_balance + sqlc.arg(amount_cents)::bigint::numeric / 100
+WHERE id = sqlc.arg(employee_id)::bigint;
+
 -- name: UpdateUserRole :exec
 UPDATE users
 SET role = sqlc.arg(role)
