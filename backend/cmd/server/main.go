@@ -321,6 +321,7 @@ func main() {
 	register("/api/customers", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.customers))))
 	register("/api/suppliers", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.suppliers))))
 	register("/api/purchases", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.purchases))))
+	register("/api/purchase-order-approvals", s.cors(s.requireAuth(s.requireRole("owner", s.approvePurchaseOrder))))
 	register("/api/bottle-returns", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.bottleReturns))))
 	register("/api/damaged-stock", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.damagedStock))))
 	register("/api/deliveries", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.deliveries))))
@@ -1825,6 +1826,31 @@ func validatePurchaseStockIn(supplierID int64, receiptReference string, items []
 	return totalCost, strings.Join(discrepancies, "; "), nil
 }
 
+func (s *Server) approvePurchaseOrder(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	var input struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.ID <= 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "purchase order ID is required"})
+		return
+	}
+	rowsAffected, err := s.queries.ApprovePurchaseOrder(r.Context(), input.ID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not approve purchase order"})
+		return
+	}
+	if rowsAffected != 1 {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "purchase order is not awaiting approval"})
+		return
+	}
+	s.audit(r, "approved", "purchase_order", input.ID, "restocking approved by owner")
+	writeJSON(w, http.StatusOK, map[string]string{"status": "approved"})
+}
+
 func (s *Server) purchases(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		rows, err := s.queries.ListPurchaseOrders(r.Context())
@@ -1906,7 +1932,7 @@ func (s *Server) purchases(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.audit(r, "created", "purchase_order", purchaseID, "purchase order recorded")
-		writeJSON(w, http.StatusCreated, map[string]any{"id": purchaseID, "status": "pending"})
+		writeJSON(w, http.StatusCreated, map[string]any{"id": purchaseID, "status": "awaiting_approval"})
 		return
 	}
 	if r.Method == http.MethodPut {
@@ -1945,8 +1971,8 @@ func (s *Server) purchases(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load purchase order"})
 			return
 		}
-		if order.Status != "pending" {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "purchase order has already been received"})
+		if order.Status != "approved" {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "purchase order must be approved before stock-in"})
 			return
 		}
 		orderItems, err := queries.GetPurchaseOrderItemsByID(r.Context(), input.ID)

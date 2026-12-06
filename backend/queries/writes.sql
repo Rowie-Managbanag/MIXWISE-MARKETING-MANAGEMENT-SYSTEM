@@ -202,11 +202,17 @@ INSERT INTO purchase_orders (
 )
 VALUES (
     sqlc.arg(supplier_id)::bigint,
-    'pending',
+    'awaiting_approval',
     0,
     sqlc.arg(created_by)::bigint
 )
 RETURNING id;
+
+-- name: ApprovePurchaseOrder :execrows
+UPDATE purchase_orders
+SET status = 'approved'
+WHERE id = sqlc.arg(id)::bigint
+  AND status = 'awaiting_approval';
 
 -- name: GetPurchaseOrderForUpdate :one
 SELECT id, COALESCE(supplier_id, 0)::bigint AS supplier_id, status
@@ -223,7 +229,7 @@ SET receipt_reference = sqlc.arg(receipt_reference)::text,
     supplier_receipt_date = sqlc.arg(receipt_date)::text::date,
     received_at = NOW()
 WHERE id = sqlc.arg(id)::bigint
-  AND status = 'pending';
+  AND status = 'approved';
 
 -- name: LockPurchaseReceiptReference :exec
 SELECT pg_advisory_xact_lock(

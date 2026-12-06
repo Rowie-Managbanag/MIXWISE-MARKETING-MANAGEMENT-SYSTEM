@@ -37,6 +37,7 @@ Get-Content .\backend\migrations\006_shift_cash_reconciliation.sql | docker comp
 Get-Content .\backend\migrations\007_inventory_count_audits.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
 Get-Content .\backend\migrations\008_suki_approval.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
 Get-Content .\backend\migrations\009_purchase_receipt_quantity.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
+Get-Content .\backend\migrations\010_purchase_order_approval.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
 ```
 
 Replace the database user and name if they differ from the defaults in `.env`.
@@ -45,6 +46,7 @@ Migration `006_shift_cash_reconciliation.sql` records the location of advance/pa
 Migration `007_inventory_count_audits.sql` creates the audit history for owner-recorded physical stock counts; recorded quantities are compared with system stock without automatically changing inventory.
 Migration `008_suki_approval.sql` adds owner approval for Suki discounts, preserves existing valid discounts as approved, and normalizes legacy discounts outside the 0–100% range to standard pricing.
 Migration `009_purchase_receipt_quantity.sql` stores the supplier receipt date and quantity separately from the purchase order and physical count, and backfills existing completed stock-ins.
+Migration `010_purchase_order_approval.sql` moves existing pending purchase orders into the Owner approval state.
 
 Payroll displays recent attendance with time-in/out, worked hours, half-day status, and earned wages for review.
 Only the Owner creates employee profiles; the Owner and cashiers can record their attendance.
@@ -58,7 +60,7 @@ Cash advances move through `pending`, `approved`, `disbursed`, and `deducted` (o
 
 Bottle refunds require a completed sale ID (the receipt ID) and a product from that sale. The backend checks the unreturned quantity, derives the refund from the bottle-deposit amount recorded on the sale item, and records the returned empties at the sale location. Migration 005 seeds the new per-item deposit field on legacy sales from current product settings; new sales capture the exact deposit at sale time.
 
-Warehouse cashiers can create multi-item purchase orders with planned quantities, then complete stock-in when the supplier delivery arrives. Receiving records the supplier receipt date and reference, and stores the ordered quantity, supplier receipt quantity, and physical count separately; it requires acknowledgment of differences and prevents reuse of a receipt reference. The discrepancy and full received batch cost are retained, including the cost of damaged units; sellable inventory excludes those damaged units.
+Warehouse cashiers can create multi-item purchase orders with planned quantities. The Owner must approve restocking before the warehouse cashier can complete stock-in when the supplier delivery arrives. Receiving records the supplier receipt date and reference, and stores the ordered quantity, supplier receipt quantity, and physical count separately; it requires acknowledgment of differences and prevents reuse of a receipt reference. The discrepancy and full received batch cost are retained, including the cost of damaged units; sellable inventory excludes those damaged units.
 
 After checkout, the sales screen displays an itemized receipt with the sale timestamp, products, prices, discounts, bottle deposits, location, and wholesale customer when applicable. Cashiers can print the receipt without printing the rest of the application.
 

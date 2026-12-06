@@ -16,6 +16,7 @@ type Querier interface {
 	AddWarehouseInventory(ctx context.Context, arg AddWarehouseInventoryParams) error
 	AdjustInventoryForDamage(ctx context.Context, arg AdjustInventoryForDamageParams) (int64, error)
 	ApproveAdvance(ctx context.Context, arg ApproveAdvanceParams) error
+	ApprovePurchaseOrder(ctx context.Context, id int64) (int64, error)
 	CloseAttendance(ctx context.Context, arg CloseAttendanceParams) (string, error)
 	CompletePurchaseOrder(ctx context.Context, arg CompletePurchaseOrderParams) (int64, error)
 	CreateAdvanceRequest(ctx context.Context, arg CreateAdvanceRequestParams) (int64, error)

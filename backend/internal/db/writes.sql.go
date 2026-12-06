@@ -65,6 +65,21 @@ func (q *Queries) AdjustInventoryForDamage(ctx context.Context, arg AdjustInvent
 	return result.RowsAffected(), nil
 }
 
+const approvePurchaseOrder = `-- name: ApprovePurchaseOrder :execrows
+UPDATE purchase_orders
+SET status = 'approved'
+WHERE id = $1::bigint
+  AND status = 'awaiting_approval'
+`
+
+func (q *Queries) ApprovePurchaseOrder(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.Exec(ctx, approvePurchaseOrder, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const closeAttendance = `-- name: CloseAttendance :one
 UPDATE attendance a
 SET time_out = NOW(),
@@ -99,7 +114,7 @@ SET receipt_reference = $1::text,
     supplier_receipt_date = $4::text::date,
     received_at = NOW()
 WHERE id = $5::bigint
-  AND status = 'pending'
+  AND status = 'approved'
 `
 
 type CompletePurchaseOrderParams struct {
@@ -349,7 +364,7 @@ INSERT INTO purchase_orders (
 )
 VALUES (
     $1::bigint,
-    'pending',
+    'awaiting_approval',
     0,
     $2::bigint
 )

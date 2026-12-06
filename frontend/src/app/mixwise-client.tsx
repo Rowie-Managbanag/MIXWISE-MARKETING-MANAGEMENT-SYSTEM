@@ -767,6 +767,16 @@ function Operations({ user }: { user: User }) {
       load();
     } catch (err) { setMessage(errorMessage(err)); }
   };
+  const approvePurchaseOrder = async (id: number) => {
+    try {
+      await api<unknown>("/api/purchase-order-approvals", {
+        method: "POST",
+        body: JSON.stringify({ id }),
+      });
+      setMessage("Purchase order approved for restocking.");
+      load();
+    } catch (err) { setMessage(errorMessage(err)); }
+  };
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     let body: object = form;
@@ -828,7 +838,7 @@ function Operations({ user }: { user: User }) {
         tab === "customers" && editingCustomerId !== null ? "Suki pricing updated."
           : tab === "customers" ? user.role === "owner" ? "Customer saved." : "Customer saved; requested Suki pricing is pending owner approval."
             : tab === "suppliers" && editingSupplierId !== null ? "Supplier updated."
-              : tab === "purchases" ? receivingPurchaseId === null ? "Purchase order created." : "Supplier stock-in recorded."
+              : tab === "purchases" ? receivingPurchaseId === null ? "Purchase order submitted for owner approval." : "Supplier stock-in recorded."
                 : "Record saved.",
       );
       setForm({});
@@ -881,7 +891,8 @@ function Operations({ user }: { user: User }) {
     shifts: ["Location","Expected","Actual","Cash denomination counts","Status","Discrepancy"], expenses: ["Location","Purpose","Amount"]
   };
   const purchaseRows = purchaseOrders.map((order) => {
-    const canReceive = (user.role === "owner" || user.role === "warehouse_cashier") && order.status === "pending";
+    const canApprove = user.role === "owner" && order.status === "awaiting_approval";
+    const canReceive = (user.role === "owner" || user.role === "warehouse_cashier") && order.status === "approved";
     return [
       order.supplier,
       order.items.map((item) => `${item.product} x ${item.ordered_quantity}`).join(", "),
@@ -890,7 +901,9 @@ function Operations({ user }: { user: User }) {
       order.status,
       order.status === "completed" ? `₱${order.total_cost}` : "—",
       order.discrepancy || "—",
-      canReceive ? <button type="button" onClick={() => receivePurchaseOrder(order)}>Record stock-in</button> : "—",
+      canApprove
+        ? <button type="button" onClick={() => approvePurchaseOrder(order.id)}>Approve restocking</button>
+        : canReceive ? <button type="button" onClick={() => receivePurchaseOrder(order)}>Record stock-in</button> : "—",
     ];
   });
   const rows = tab === "purchases" ? purchaseRows : data.map((d) => {
