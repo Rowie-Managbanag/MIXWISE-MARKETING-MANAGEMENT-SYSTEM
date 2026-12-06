@@ -19,6 +19,7 @@ type Product = {
   retail_price: number;
   wholesale_price: number;
   bottle_deposit: number;
+  reorder_level: number;
 };
 
 type Customer = {
@@ -201,45 +202,68 @@ function Dashboard() {
   );
 }
 
-function Products() {
+function Products({ user }: { user: User }) {
   const [products, setProducts] = useState<Product[]>([]);
   const [form, setForm] = useState({ name: "", category: "beverage", retail_price: "", wholesale_price: "", bottle_deposit: "", reorder_level: "" });
+  const [editingProductId, setEditingProductId] = useState<number | null>(null);
   const [message, setMessage] = useState("");
+  const canManageProducts = user.role === "owner";
   const load = () => api<Product[]>("/api/products").then(setProducts).catch(() => setProducts([]));
   useEffect(() => { void load(); }, []);
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     try {
-      await api<unknown>("/api/products", { method: "POST", body: JSON.stringify({
+      await api<unknown>("/api/products", { method: editingProductId === null ? "POST" : "PUT", body: JSON.stringify({
+        ...(editingProductId === null ? {} : { id: editingProductId }),
         ...form,
         retail_price: Number(form.retail_price),
         wholesale_price: Number(form.wholesale_price),
         bottle_deposit: Number(form.bottle_deposit),
         reorder_level: Number(form.reorder_level),
       }) });
-      setMessage("Product created.");
+      setMessage(editingProductId === null ? "Product created." : "Product updated.");
+      setEditingProductId(null);
       setForm({ name: "", category: "beverage", retail_price: "", wholesale_price: "", bottle_deposit: "", reorder_level: "" });
       load();
     } catch (err) { setMessage(errorMessage(err)); }
+  };
+  const editProduct = (product: Product) => {
+    setEditingProductId(product.id);
+    setForm({
+      name: product.name,
+      category: product.category,
+      retail_price: String(product.retail_price),
+      wholesale_price: String(product.wholesale_price),
+      bottle_deposit: String(product.bottle_deposit),
+      reorder_level: String(product.reorder_level),
+    });
+  };
+  const cancelEdit = () => {
+    setEditingProductId(null);
+    setForm({ name: "", category: "beverage", retail_price: "", wholesale_price: "", bottle_deposit: "", reorder_level: "" });
   };
   return (
     <section>
       <div className="page-heading"><div><p className="eyebrow">Catalog</p><h1>Products</h1></div></div>
       <div className="two-column">
-        <article className="panel">
-          <h2>Add product</h2>
+        {canManageProducts && <article className="panel">
+          <h2>{editingProductId === null ? "Add product" : "Update product prices"}</h2>
           <form className="grid-form" onSubmit={submit}>
-            <label>Product name<input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
-            <label>Category<select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}><option value="beverage">Beverage</option><option value="sundry">Sundry</option></select></label>
+            <label>Product name<input required disabled={editingProductId !== null} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+            <label>Category<select disabled={editingProductId !== null} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}><option value="beverage">Beverage</option><option value="sundry">Sundry</option></select></label>
             <label>Retail price<input required type="number" step="0.01" value={form.retail_price} onChange={(e) => setForm({ ...form, retail_price: e.target.value })} /></label>
             <label>Wholesale price<input required type="number" step="0.01" value={form.wholesale_price} onChange={(e) => setForm({ ...form, wholesale_price: e.target.value })} /></label>
             <label>Bottle deposit<input type="number" step="0.01" value={form.bottle_deposit} onChange={(e) => setForm({ ...form, bottle_deposit: e.target.value })} /></label>
             <label>Reorder level<input type="number" value={form.reorder_level} onChange={(e) => setForm({ ...form, reorder_level: e.target.value })} /></label>
-            <button type="submit">Save product</button>
+            <button type="submit">{editingProductId === null ? "Save product" : "Save changes"}</button>
+            {editingProductId !== null && <button type="button" className="secondary" onClick={cancelEdit}>Cancel edit</button>}
           </form>
           {message && <p className="form-message">{message}</p>}
-        </article>
-        <article className="panel"><h2>Product list</h2><DataTable headers={["Name","Retail","Wholesale","Deposit"]} rows={products.map((p) => [p.name,`₱${p.retail_price}`,`₱${p.wholesale_price}`,`₱${p.bottle_deposit}`])} /></article>
+        </article>}
+        <article className="panel"><h2>Product list</h2><DataTable headers={canManageProducts ? ["Name","Retail","Wholesale","Deposit","Reorder","Actions"] : ["Name","Retail","Wholesale","Deposit","Reorder"]} rows={products.map((p) => [
+          p.name, `₱${p.retail_price}`, `₱${p.wholesale_price}`, `₱${p.bottle_deposit}`, p.reorder_level,
+          ...(canManageProducts ? [<button type="button" onClick={() => editProduct(p)}>Edit prices</button>] : []),
+        ])} /></article>
       </div>
     </section>
   );
@@ -704,7 +728,7 @@ function App() {
         {page === "dashboard" && <Dashboard />}
         {page === "sales" && <Sales user={user} />}
         {page === "inventory" && <Inventory user={user} />}
-        {page === "products" && <Products />}
+        {page === "products" && <Products user={user} />}
         {page === "operations" && <Operations />}
         {page === "payroll" && <Payroll user={user} />}
         {page === "reports" && <Reports />}
