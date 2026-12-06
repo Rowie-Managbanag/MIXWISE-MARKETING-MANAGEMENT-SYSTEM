@@ -1415,21 +1415,18 @@ func (s *Server) suppliers(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) purchases(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		rows, err := s.db.Query(r.Context(), `SELECT po.id,COALESCE(s.name,''),po.receipt_reference,po.status,po.total_cost,COALESCE(po.discrepancy,''),po.created_at FROM purchase_orders po LEFT JOIN suppliers s ON s.id=po.supplier_id ORDER BY po.created_at DESC`)
+		rows, err := s.queries.ListPurchaseOrders(r.Context())
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		defer rows.Close()
-		items := []map[string]any{}
-		for rows.Next() {
-			var id int64
-			var supplier, reference, status, discrepancy string
-			var total float64
-			var created time.Time
-			if err := rows.Scan(&id, &supplier, &reference, &status, &total, &discrepancy, &created); err == nil {
-				items = append(items, map[string]any{"id": id, "supplier": supplier, "receipt_reference": reference, "status": status, "total_cost": total, "discrepancy": discrepancy, "created_at": created})
-			}
+		items := make([]map[string]any, 0, len(rows))
+		for _, order := range rows {
+			items = append(items, map[string]any{
+				"id": order.ID, "supplier": order.Supplier, "receipt_reference": order.ReceiptReference,
+				"status": order.Status, "total_cost": order.TotalCost, "discrepancy": order.Discrepancy,
+				"created_at": order.CreatedAt,
+			})
 		}
 		writeJSON(w, 200, items)
 		return
@@ -1675,22 +1672,18 @@ func (s *Server) bottleReturns(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) damagedStock(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		rows, err := s.db.Query(r.Context(), `SELECT d.id,d.location,p.name,d.quantity,d.reason,d.absorbed_cost,d.created_at FROM damaged_stock d JOIN products p ON p.id=d.product_id ORDER BY d.created_at DESC`)
+		rows, err := s.queries.ListDamagedStock(r.Context())
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		defer rows.Close()
-		items := []map[string]any{}
-		for rows.Next() {
-			var id int64
-			var location, product, reason string
-			var quantity int
-			var cost float64
-			var created time.Time
-			if err := rows.Scan(&id, &location, &product, &quantity, &reason, &cost, &created); err == nil {
-				items = append(items, map[string]any{"id": id, "location": location, "product": product, "quantity": quantity, "reason": reason, "absorbed_cost": cost, "created_at": created})
-			}
+		items := make([]map[string]any, 0, len(rows))
+		for _, damaged := range rows {
+			items = append(items, map[string]any{
+				"id": damaged.ID, "location": damaged.Location, "product": damaged.Product,
+				"quantity": damaged.Quantity, "reason": damaged.Reason,
+				"absorbed_cost": damaged.AbsorbedCost, "created_at": damaged.CreatedAt,
+			})
 		}
 		writeJSON(w, 200, items)
 		return
@@ -1744,20 +1737,19 @@ func (s *Server) damagedStock(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deliveries(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		rows, err := s.db.Query(r.Context(), `SELECT id,COALESCE(sale_id,0),COALESCE(customer_name,''),COALESCE(destination,''),COALESCE(driver_name,''),status,dispatched_at,confirmed_at FROM deliveries ORDER BY id DESC`)
+		rows, err := s.queries.ListDeliveries(r.Context())
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		defer rows.Close()
-		items := []map[string]any{}
-		for rows.Next() {
-			var id, saleID int64
-			var customer, destination, driver, status string
-			var dispatched, confirmed *time.Time
-			if err := rows.Scan(&id, &saleID, &customer, &destination, &driver, &status, &dispatched, &confirmed); err == nil {
-				items = append(items, map[string]any{"id": id, "sale_id": saleID, "customer_name": customer, "destination": destination, "driver_name": driver, "status": status, "dispatched_at": dispatched, "confirmed_at": confirmed})
-			}
+		items := make([]map[string]any, 0, len(rows))
+		for _, delivery := range rows {
+			items = append(items, map[string]any{
+				"id": delivery.ID, "sale_id": delivery.SaleID, "customer_name": delivery.CustomerName,
+				"destination": delivery.Destination, "driver_name": delivery.DriverName,
+				"status": delivery.Status, "dispatched_at": delivery.DispatchedAt,
+				"confirmed_at": delivery.ConfirmedAt,
+			})
 		}
 		writeJSON(w, 200, items)
 		return
@@ -1795,22 +1787,20 @@ func (s *Server) deliveries(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) shifts(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		rows, err := s.db.Query(r.Context(), `SELECT id,location,expected_cash,actual_cash,status,cash_discrepancy,inventory_discrepancy,opened_at,closed_at FROM shift_records ORDER BY opened_at DESC LIMIT 100`)
+		rows, err := s.queries.ListRecentShifts(r.Context())
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		defer rows.Close()
-		items := []map[string]any{}
-		for rows.Next() {
-			var id int64
-			var location, status string
-			var expected, actual, cashDiff, inventoryDiff float64
-			var opened time.Time
-			var closed *time.Time
-			if err := rows.Scan(&id, &location, &expected, &actual, &status, &cashDiff, &inventoryDiff, &opened, &closed); err == nil {
-				items = append(items, map[string]any{"id": id, "location": location, "expected_cash": expected, "actual_cash": actual, "status": status, "cash_discrepancy": cashDiff, "inventory_discrepancy": inventoryDiff, "opened_at": opened, "closed_at": closed})
-			}
+		items := make([]map[string]any, 0, len(rows))
+		for _, shift := range rows {
+			items = append(items, map[string]any{
+				"id": shift.ID, "location": shift.Location, "expected_cash": shift.ExpectedCash,
+				"actual_cash": shift.ActualCash, "status": shift.Status,
+				"cash_discrepancy":      shift.CashDiscrepancy,
+				"inventory_discrepancy": shift.InventoryDiscrepancy,
+				"opened_at":             shift.OpenedAt, "closed_at": shift.ClosedAt,
+			})
 		}
 		writeJSON(w, 200, items)
 		return
