@@ -249,7 +249,7 @@ function Sales() {
           <label>Returned bottles<input type="number" min="0" value={form.returned_bottles} onChange={(e) => setForm({ ...form, returned_bottles: e.target.value })} /></label>
           <button type="submit">Complete sale</button>
         </form>{message && <p className="form-message">{message}</p>}</article>
-        <article className="panel"><h2>Recent sales</h2><DataTable headers={["Type","Location","Total","Status"]} rows={sales.map((s) => [s.sale_type,s.location,`₱${Number(s.total).toLocaleString()}`,s.status])} /></article>
+        <article className="panel"><h2>Recent sales</h2><DataTable headers={["Sale ID","Type","Location","Total","Status"]} rows={sales.map((s) => [s.id,s.sale_type,s.location,`₱${Number(s.total).toLocaleString()}`,s.status])} /></article>
       </div>
     </section>
   );
@@ -359,7 +359,7 @@ function Operations() {
     let body = form;
     if (tab === "purchases") body = { supplier_id: Number(form.supplier_id), receipt_reference: form.receipt_reference, items: [{ product_id: Number(form.product_id), counted_quantity: Number(form.quantity), damaged_quantity: Number(form.damaged_quantity || 0), unit_cost: Number(form.unit_cost) }] };
     if (tab === "damaged") body = { location: form.location || "warehouse", product_id: Number(form.product_id), quantity: Number(form.quantity), reason: form.reason, unit_cost: Number(form.unit_cost) };
-    if (tab === "returns") body = { location: form.location || "store", quantity: Number(form.quantity), refund_per_bottle: Number(form.refund_per_bottle), receipt_reference: form.receipt_reference };
+    if (tab === "returns") body = { product_id: Number(form.product_id), quantity: Number(form.quantity), receipt_reference: form.receipt_reference };
     if (tab === "deliveries") body = { sale_id: Number(form.sale_id || 0), customer_name: form.customer_name, destination: form.destination, driver_name: form.driver_name, confirm: form.confirm === true };
     if (tab === "shifts") body = { location: form.location || "store", actual_cash: Number(form.actual_cash), inventory_mismatch: Number(form.inventory_mismatch || 0) };
     if (tab === "expenses") body = { location: form.location || "store", purpose: form.purpose, amount: Number(form.amount) };
@@ -373,14 +373,14 @@ function Operations() {
   const tabs = [["customers","Customers"],["suppliers","Suppliers"],["purchases","Stock-in"],["returns","Bottle refunds"],["damaged","Damaged"],["deliveries","Deliveries"],["shifts","Shift close"],["expenses","Petty cash"]];
   const headers = {
     customers: ["Name","Phone","Suki discount"], suppliers: ["Name","Contact"], purchases: ["Supplier","Reference","Status","Cost"],
-    returns: ["Location","Quantity","Refund","Receipt"], damaged: ["Location","Product","Quantity","Cost"], deliveries: ["Customer","Destination","Driver","Status"],
+    returns: ["Location","Product","Quantity","Refund","Receipt ID"], damaged: ["Location","Product","Quantity","Cost"], deliveries: ["Customer","Destination","Driver","Status"],
     shifts: ["Location","Expected","Actual","Status","Discrepancy"], expenses: ["Location","Purpose","Amount"]
   };
   const rows = data.map((d) => {
     if (tab === "customers") return [d.name,d.phone,`${d.suki_discount}%`];
     if (tab === "suppliers") return [d.name,d.contact];
     if (tab === "purchases") return [d.supplier,d.receipt_reference,d.status,`₱${d.total_cost}`];
-    if (tab === "returns") return [d.location,d.quantity,`₱${d.refund_amount}`,d.receipt_reference];
+    if (tab === "returns") return [d.location,d.product,d.quantity,`₱${d.refund_amount}`,d.receipt_reference];
     if (tab === "damaged") return [d.location,d.product,d.quantity,`₱${d.absorbed_cost}`];
     if (tab === "deliveries") return [d.customer_name,d.destination,d.driver_name,d.status];
     if (tab === "shifts") return [d.location,`₱${d.expected_cash}`,`₱${d.actual_cash}`,d.status,`₱${d.cash_discrepancy}`];
@@ -398,7 +398,11 @@ function Operations() {
           {tab === "customers" && <>{input("name","Customer name")}{input("phone","Phone")}{input("suki_discount","Suki discount %","number")}</>}
           {tab === "suppliers" && <>{input("name","Supplier name")}{input("contact","Contact")}</>}
           {tab === "purchases" && <>{input("supplier_id","Supplier","text",suppliers.map((s) => ({ value: s.id, label: s.name })))}{input("receipt_reference","Receipt reference")}{input("product_id","Product","text",products.map((p) => ({ value: p.id, label: p.name })))}{input("quantity","Counted quantity","number")}{input("damaged_quantity","Damaged quantity","number")}{input("unit_cost","Unit cost","number")}</>}
-          {tab === "returns" && <>{input("location","Location","text",[["store","store"],["warehouse","warehouse"]].map(([value,label]) => ({ value,label })))}{input("quantity","Bottle quantity","number")}{input("refund_per_bottle","Refund per bottle","number")}{input("receipt_reference","Receipt reference")}</>}
+          {tab === "returns" && <>
+            <label>Receipt / sale ID<input required type="number" min="1" step="1" value={form.receipt_reference || ""} onChange={(e) => setForm({ ...form, receipt_reference: e.target.value })} /></label>
+            <label>Product on receipt<select required value={form.product_id || ""} onChange={(e) => setForm({ ...form, product_id: e.target.value })}><option value="">Select product</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+            <label>Bottle quantity<input required type="number" min="1" step="1" value={form.quantity || ""} onChange={(e) => setForm({ ...form, quantity: e.target.value })} /></label>
+          </>}
           {tab === "damaged" && <>{input("location","Location","text",[["warehouse","warehouse"],["store","store"]].map(([value,label]) => ({ value,label })))}{input("product_id","Product","text",products.map((p) => ({ value: p.id, label: p.name })))}{input("quantity","Quantity","number")}{input("reason","Reason")}{input("unit_cost","Unit cost","number")}</>}
           {tab === "deliveries" && <>{input("customer_name","Customer")}{input("destination","Destination")}{input("driver_name","Driver")}{input("sale_id","Sale ID","number")}<label><input type="checkbox" checked={form.confirm === true} onChange={(e) => setForm({ ...form, confirm: e.target.checked })} /> Confirm completed</label></>}
           {tab === "shifts" && <>{input("location","Location","text",[["store","store"],["warehouse","warehouse"]].map(([value,label]) => ({ value,label })))}{input("actual_cash","Physical cash","number")}{input("inventory_mismatch","Inventory mismatch","number")}</>}

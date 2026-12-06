@@ -256,6 +256,46 @@ func TestCalculatePayrollCents(t *testing.T) {
 	}
 }
 
+func TestValidBottleReturnQuantity(t *testing.T) {
+	tests := []struct {
+		name            string
+		requested       int
+		sold            int
+		alreadyReturned int
+		valid           bool
+	}{
+		{name: "within receipt quantity", requested: 2, sold: 5, alreadyReturned: 1, valid: true},
+		{name: "exhausted receipt quantity", requested: 1, sold: 5, alreadyReturned: 5, valid: false},
+		{name: "exceeds remaining quantity", requested: 3, sold: 5, alreadyReturned: 3, valid: false},
+		{name: "zero request", requested: 0, sold: 5, valid: false},
+		{name: "negative prior returns", requested: 1, sold: 5, alreadyReturned: -1, valid: false},
+		{name: "prior returns exceed sale", requested: 1, sold: 5, alreadyReturned: 6, valid: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := validBottleReturnQuantity(test.requested, test.sold, test.alreadyReturned); got != test.valid {
+				t.Fatalf("validBottleReturnQuantity(%d, %d, %d) = %t, want %t",
+					test.requested, test.sold, test.alreadyReturned, got, test.valid)
+			}
+		})
+	}
+}
+
+func TestCalculateBottleRefundCents(t *testing.T) {
+	got, err := calculateBottleRefundCents(250, 3)
+	if err != nil {
+		t.Fatalf("calculateBottleRefundCents() error = %v", err)
+	}
+	if got != 750 {
+		t.Fatalf("calculateBottleRefundCents() = %d, want 750", got)
+	}
+
+	if _, err := calculateBottleRefundCents(0, 1); err == nil {
+		t.Fatal("calculateBottleRefundCents() unexpectedly accepted a zero deposit")
+	}
+}
+
 func TestAdvanceRolePermissions(t *testing.T) {
 	tests := []struct {
 		role   string

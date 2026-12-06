@@ -173,6 +173,19 @@ func calculatePayrollCents(gross, wageBalance, outstandingAdvances int64) (int64
 	return deduction, net, wageBalance - net, nil
 }
 
+func validBottleReturnQuantity(requested, sold, alreadyReturned int) bool {
+	return requested > 0 && sold >= 0 && alreadyReturned >= 0 &&
+		alreadyReturned <= sold && requested <= sold-alreadyReturned
+}
+
+func calculateBottleRefundCents(depositPerBottle int64, quantity int) (int64, error) {
+	if depositPerBottle <= 0 || quantity <= 0 ||
+		int64(quantity) > (1<<63-1)/depositPerBottle {
+		return 0, fmt.Errorf("invalid bottle refund amounts")
+	}
+	return depositPerBottle * int64(quantity), nil
+}
+
 func main() {
 	databaseURL := env("DATABASE_URL", "postgres://mixwise:mixwise@localhost:5432/mixwise?sslmode=disable")
 	db, err := pgxpool.New(context.Background(), databaseURL)
@@ -585,6 +598,7 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 			id       int64
 			quantity int
 			price    float64
+			deposit  float64
 			returned int
 		}
 		items := make([]saleItem, 0, len(input.Items))
@@ -622,7 +636,7 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, 500, map[string]string{"error": err.Error()})
 				return
 			}
-			items = append(items, saleItem{id: item.ProductID, quantity: item.Quantity, price: price, returned: item.ReturnedBottles})
+			items = append(items, saleItem{id: item.ProductID, quantity: item.Quantity, price: price, deposit: deposit, returned: item.ReturnedBottles})
 		}
 		total := subtotal - discount + bottleDeposit
 		var saleID int64
@@ -632,7 +646,7 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, item := range items {
-			_, err = tx.Exec(r.Context(), `INSERT INTO sale_items(sale_id,product_id,quantity,unit_price,line_total,returned_bottles) VALUES($1,$2,$3,$4,$5,$6)`, saleID, item.id, item.quantity, item.price, item.price*float64(item.quantity), item.returned)
+			_, err = tx.Exec(r.Context(), `INSERT INTO sale_items(sale_id,product_id,quantity,unit_price,line_total,returned_bottles,bottle_deposit) VALUES($1,$2,$3,$4,$5,$6,$7)`, saleID, item.id, item.quantity, item.price, item.price*float64(item.quantity), item.returned, item.deposit)
 			if err != nil {
 				writeJSON(w, 500, map[string]string{"error": err.Error()})
 				return
@@ -1436,63 +1450,163 @@ func (s *Server) purchases(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) bottleReturns(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		rows, err := s.db.Query(r.Context(), `SELECT id,location,quantity,deposit_amount,refund_amount,COALESCE(receipt_reference,''),created_at FROM bottle_returns ORDER BY created_at DESC LIMIT 100`)
+		rows, err := s.db.Query(r.Context(), `
+			SELECT br.id,br.location,COALESCE(p.name,''),br.quantity,
+			       br.deposit_amount::text,br.refund_amount::text,
+			       COALESCE(br.receipt_reference,''),br.created_at
+			FROM bottle_returns br
+			LEFT JOIN products p ON p.id=br.product_id
+			ORDER BY br.created_at DESC LIMIT 100
+		`)
 		if err != nil {
-			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load bottle returns"})
 			return
 		}
 		defer rows.Close()
-		items := []map[string]any{}
+		items := make([]map[string]any, 0)
 		for rows.Next() {
 			var id int64
-			var location, reference string
+			var location, product, deposit, refund, reference string
 			var quantity int
-			var deposit, refund float64
 			var created time.Time
-			if err := rows.Scan(&id, &location, &quantity, &deposit, &refund, &reference, &created); err == nil {
-				items = append(items, map[string]any{"id": id, "location": location, "quantity": quantity, "deposit_amount": deposit, "refund_amount": refund, "receipt_reference": reference, "created_at": created})
+			if err := rows.Scan(&id, &location, &product, &quantity, &deposit, &refund, &reference, &created); err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read bottle returns"})
+				return
 			}
+			items = append(items, map[string]any{
+				"id": id, "location": location, "product": product, "quantity": quantity,
+				"deposit_amount": json.Number(deposit), "refund_amount": json.Number(refund),
+				"receipt_reference": reference, "created_at": created,
+			})
 		}
-		writeJSON(w, 200, items)
+		if err := rows.Err(); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read bottle returns"})
+			return
+		}
+		writeJSON(w, http.StatusOK, items)
 		return
 	}
 	if r.Method == http.MethodPost {
 		var input struct {
-			SaleID           *int64  `json:"sale_id"`
-			Location         string  `json:"location"`
-			Quantity         int     `json:"quantity"`
-			RefundPerBottle  float64 `json:"refund_per_bottle"`
-			ReceiptReference string  `json:"receipt_reference"`
+			ProductID        int64  `json:"product_id"`
+			Quantity         int    `json:"quantity"`
+			ReceiptReference string `json:"receipt_reference"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Quantity <= 0 {
-			writeJSON(w, 400, map[string]string{"error": "valid quantity is required"})
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&input); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid bottle return request"})
 			return
 		}
-		refund := float64(input.Quantity) * input.RefundPerBottle
-		claims, _ := claimsFromRequest(r, s.secret)
+		saleID, err := strconv.ParseInt(strings.TrimSpace(input.ReceiptReference), 10, 64)
+		if err != nil || saleID <= 0 || input.ProductID <= 0 || input.Quantity <= 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "receipt ID, product, and positive quantity are required"})
+			return
+		}
+		claims, ok := claimsFromRequest(r, s.secret)
+		if !ok {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
 		tx, err := s.db.Begin(r.Context())
 		if err != nil {
-			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not start bottle return"})
 			return
 		}
 		defer tx.Rollback(r.Context())
-		var id int64
-		err = tx.QueryRow(r.Context(), `INSERT INTO bottle_returns(sale_id,location,quantity,deposit_amount,refund_amount,receipt_reference,processed_by) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-			input.SaleID, input.Location, input.Quantity, refund, refund, input.ReceiptReference, claims.UserID).Scan(&id)
-		if err != nil {
-			writeJSON(w, 500, map[string]string{"error": err.Error()})
+		var location, status string
+		err = tx.QueryRow(r.Context(), `SELECT location,status FROM sales WHERE id=$1 FOR UPDATE`, saleID).Scan(&location, &status)
+		if err == pgx.ErrNoRows {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "receipt not found"})
 			return
 		}
-		if _, err = tx.Exec(r.Context(), `UPDATE inventory SET empty_bottles=GREATEST(empty_bottles-$1,0) WHERE location=$2`, input.Quantity, input.Location); err != nil {
-			writeJSON(w, 500, map[string]string{"error": err.Error()})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not validate receipt"})
+			return
+		}
+		if status != "completed" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "receipt is not for a completed sale"})
+			return
+		}
+		if location == "store" && claims.Role == "warehouse_cashier" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "warehouse cashier cannot refund store sales"})
+			return
+		}
+		if location == "warehouse" && claims.Role == "store_cashier" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "store cashier cannot refund warehouse sales"})
+			return
+		}
+		var sold int
+		var depositText string
+		err = tx.QueryRow(r.Context(), `
+			SELECT SUM(si.quantity-si.returned_bottles),MAX(si.bottle_deposit)::text
+			FROM sale_items si
+			WHERE si.sale_id=$1 AND si.product_id=$2
+			GROUP BY si.product_id
+		`, saleID, input.ProductID).Scan(&sold, &depositText)
+		if err == pgx.ErrNoRows {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "product is not on this receipt"})
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not validate receipt items"})
+			return
+		}
+		depositPerBottleCents, err := parseCents(depositText)
+		if err != nil || depositPerBottleCents <= 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "receipt has no refundable bottle deposit for this product"})
+			return
+		}
+		var alreadyReturned int
+		err = tx.QueryRow(r.Context(), `
+			SELECT COALESCE(SUM(quantity),0)
+			FROM bottle_returns
+			WHERE sale_id=$1 AND (product_id=$2 OR product_id IS NULL)
+		`, saleID, input.ProductID).Scan(&alreadyReturned)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not check previous bottle returns"})
+			return
+		}
+		if !validBottleReturnQuantity(input.Quantity, sold, alreadyReturned) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "return quantity exceeds the unreturned bottles on this receipt"})
+			return
+		}
+		refundCents, err := calculateBottleRefundCents(depositPerBottleCents, input.Quantity)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid bottle refund amount"})
+			return
+		}
+		var id int64
+		err = tx.QueryRow(r.Context(), `
+			INSERT INTO bottle_returns(sale_id,product_id,location,quantity,deposit_amount,refund_amount,receipt_reference,processed_by)
+			VALUES($1,$2,$3,$4,$5::numeric/100,$5::numeric/100,$6,$7)
+			RETURNING id
+		`, saleID, input.ProductID, location, input.Quantity, refundCents, strconv.FormatInt(saleID, 10), claims.UserID).Scan(&id)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record bottle return"})
+			return
+		}
+		if _, err = tx.Exec(r.Context(), `
+			INSERT INTO inventory(location,product_id,quantity,empty_bottles)
+			VALUES($1,$2,0,$3)
+			ON CONFLICT(location,product_id)
+			DO UPDATE SET empty_bottles=inventory.empty_bottles+EXCLUDED.empty_bottles
+		`, location, input.ProductID, input.Quantity); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update empty bottle inventory"})
+			return
+		}
+		if _, err = tx.Exec(r.Context(), `
+			INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details)
+			VALUES($1,'processed','bottle_return',$2,'receipt-validated bottle deposit refund')
+		`, claims.UserID, id); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record bottle return audit"})
 			return
 		}
 		if err = tx.Commit(r.Context()); err != nil {
-			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save bottle return"})
 			return
 		}
-		s.audit(r, "processed", "bottle_return", id, "bottle deposit refund processed")
-		writeJSON(w, 201, map[string]any{"id": id, "refund_amount": refund})
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"id": id, "refund_amount": json.Number(formatCents(refundCents)),
+		})
 		return
 	}
 	writeJSON(w, 405, map[string]string{"error": "method not allowed"})
