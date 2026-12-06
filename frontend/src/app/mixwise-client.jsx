@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from "react";
-import { createRoot } from "react-dom/client";
-import "./styles.css";
+"use client";
 
-const API = import.meta.env.VITE_API_URL || "http://localhost:8080";
+import React, { useEffect, useState } from "react";
+
+const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
 
 function api(path, options = {}) {
   const token = localStorage.getItem("mixwise_token");
@@ -561,4 +561,4 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")).render(<App />);
+export default App;

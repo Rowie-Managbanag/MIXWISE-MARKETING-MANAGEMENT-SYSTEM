@@ -1,8 +1,11 @@
 .env
 node_modules/
 dist/
+.next/
+out/
 coverage/
 .vscode/
 *.log
+*.tsbuildinfo
 bin/
 *.exe

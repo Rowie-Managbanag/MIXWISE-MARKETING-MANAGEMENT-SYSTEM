@@ -4,7 +4,7 @@ Integrated sales, inventory, reconciliation, and payroll system for Mixwise Mark
 
 ## Stack
 
-- React + Vite
+- Next.js App Router with a TypeScript entry, Tailwind CSS, and shadcn/ui setup; legacy client screens remain JavaScript during the staged migration
 - Go HTTP API
 - PostgreSQL
 - Docker Compose
@@ -13,7 +13,7 @@ Integrated sales, inventory, reconciliation, and payroll system for Mixwise Mark
 
 1. Copy `.env.example` to `.env`.
 2. Run `docker compose up --build`.
-3. Open `http://localhost:5173`.
+3. Open `http://localhost:3000`.
 
 The backend is at `http://localhost:8080`.
 

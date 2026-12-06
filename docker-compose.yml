@@ -21,7 +21,7 @@ services:
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-mixwise}:${POSTGRES_PASSWORD:-mixwise}@postgres:5432/${POSTGRES_DB:-mixwise}?sslmode=disable
       JWT_SECRET: ${JWT_SECRET:-change-this-in-production}
-      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
       PORT: 8080
     ports:
       - "${BACKEND_PORT:-8080}:8080"
@@ -32,7 +32,9 @@ services:
   frontend:
     build: ./frontend
     ports:
-      - "${FRONTEND_PORT:-5173}:5173"
+      - "${FRONTEND_PORT:-3000}:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080}
     depends_on:
       - backend
 
