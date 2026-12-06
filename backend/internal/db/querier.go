@@ -14,9 +14,14 @@ type Querier interface {
 	GetInventoryUnits(ctx context.Context) (float64, error)
 	GetMonthSales(ctx context.Context) (float64, error)
 	GetTodaySales(ctx context.Context) (float64, error)
+	ListActiveCustomers(ctx context.Context) ([]ListActiveCustomersRow, error)
 	ListActiveProducts(ctx context.Context) ([]ListActiveProductsRow, error)
+	ListEmployees(ctx context.Context) ([]ListEmployeesRow, error)
 	ListInventory(ctx context.Context) ([]ListInventoryRow, error)
+	ListRecentExpenses(ctx context.Context) ([]ListRecentExpensesRow, error)
 	ListRecentSales(ctx context.Context) ([]ListRecentSalesRow, error)
+	ListSuppliers(ctx context.Context) ([]ListSuppliersRow, error)
+	ListUsers(ctx context.Context) ([]ListUsersRow, error)
 	UpdateProductPrices(ctx context.Context, arg UpdateProductPricesParams) error
 }
 

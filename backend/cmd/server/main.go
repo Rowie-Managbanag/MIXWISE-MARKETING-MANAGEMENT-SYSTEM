@@ -1140,21 +1140,18 @@ func (s *Server) rejectTransfer(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) employees(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		rows, err := s.db.Query(r.Context(), `SELECT id,name,role,daily_rate,wage_balance,active FROM employees ORDER BY name`)
+		rows, err := s.queries.ListEmployees(r.Context())
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		defer rows.Close()
-		items := []map[string]any{}
-		for rows.Next() {
-			var id int64
-			var name, role string
-			var rate, balance float64
-			var active bool
-			if err := rows.Scan(&id, &name, &role, &rate, &balance, &active); err == nil {
-				items = append(items, map[string]any{"id": id, "name": name, "role": role, "daily_rate": rate, "wage_balance": balance, "active": active})
-			}
+		items := make([]map[string]any, 0, len(rows))
+		for _, employee := range rows {
+			items = append(items, map[string]any{
+				"id": employee.ID, "name": employee.Name, "role": employee.Role,
+				"daily_rate": employee.DailyRate, "wage_balance": employee.WageBalance,
+				"active": employee.Active,
+			})
 		}
 		writeJSON(w, 200, items)
 		return
@@ -1235,21 +1232,17 @@ func (s *Server) attendance(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) expenses(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		rows, err := s.db.Query(r.Context(), `SELECT id,location,amount,purpose,created_at FROM petty_expenses ORDER BY created_at DESC LIMIT 100`)
+		rows, err := s.queries.ListRecentExpenses(r.Context())
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		defer rows.Close()
-		items := []map[string]any{}
-		for rows.Next() {
-			var id int64
-			var location, purpose string
-			var amount float64
-			var created time.Time
-			if err := rows.Scan(&id, &location, &amount, &purpose, &created); err == nil {
-				items = append(items, map[string]any{"id": id, "location": location, "amount": amount, "purpose": purpose, "created_at": created})
-			}
+		items := make([]map[string]any, 0, len(rows))
+		for _, expense := range rows {
+			items = append(items, map[string]any{
+				"id": expense.ID, "location": expense.Location, "amount": expense.Amount,
+				"purpose": expense.Purpose, "created_at": expense.CreatedAt,
+			})
 		}
 		writeJSON(w, 200, items)
 		return
@@ -1283,20 +1276,17 @@ func (s *Server) expenses(w http.ResponseWriter, r *http.Request) {
 func (s *Server) users(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		rows, err := s.db.Query(r.Context(), `SELECT id,name,username,role,active FROM users ORDER BY name`)
+		rows, err := s.queries.ListUsers(r.Context())
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		defer rows.Close()
-		items := []map[string]any{}
-		for rows.Next() {
-			var id int64
-			var name, username, role string
-			var active bool
-			if err := rows.Scan(&id, &name, &username, &role, &active); err == nil {
-				items = append(items, map[string]any{"id": id, "name": name, "username": username, "role": role, "active": active})
-			}
+		items := make([]map[string]any, 0, len(rows))
+		for _, user := range rows {
+			items = append(items, map[string]any{
+				"id": user.ID, "name": user.Name, "username": user.Username,
+				"role": user.Role, "active": user.Active,
+			})
 		}
 		writeJSON(w, 200, items)
 	case http.MethodPost:
@@ -1351,21 +1341,17 @@ func (s *Server) users(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) customers(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		rows, err := s.db.Query(r.Context(), `SELECT id,name,COALESCE(phone,''),suki_discount,active FROM customers WHERE active=true ORDER BY name`)
+		rows, err := s.queries.ListActiveCustomers(r.Context())
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		defer rows.Close()
-		items := []map[string]any{}
-		for rows.Next() {
-			var id int64
-			var name, phone string
-			var discount float64
-			var active bool
-			if err := rows.Scan(&id, &name, &phone, &discount, &active); err == nil {
-				items = append(items, map[string]any{"id": id, "name": name, "phone": phone, "suki_discount": discount, "active": active})
-			}
+		items := make([]map[string]any, 0, len(rows))
+		for _, customer := range rows {
+			items = append(items, map[string]any{
+				"id": customer.ID, "name": customer.Name, "phone": customer.Phone,
+				"suki_discount": customer.SukiDiscount, "active": customer.Active,
+			})
 		}
 		writeJSON(w, 200, items)
 		return
@@ -1396,19 +1382,16 @@ func (s *Server) customers(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) suppliers(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		rows, err := s.db.Query(r.Context(), `SELECT id,name,COALESCE(contact,'') FROM suppliers ORDER BY name`)
+		rows, err := s.queries.ListSuppliers(r.Context())
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		defer rows.Close()
-		items := []map[string]any{}
-		for rows.Next() {
-			var id int64
-			var name, contact string
-			if err := rows.Scan(&id, &name, &contact); err == nil {
-				items = append(items, map[string]any{"id": id, "name": name, "contact": contact})
-			}
+		items := make([]map[string]any, 0, len(rows))
+		for _, supplier := range rows {
+			items = append(items, map[string]any{
+				"id": supplier.ID, "name": supplier.Name, "contact": supplier.Contact,
+			})
 		}
 		writeJSON(w, 200, items)
 		return
