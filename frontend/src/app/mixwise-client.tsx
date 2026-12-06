@@ -733,7 +733,18 @@ function Operations({ user }: { user: User }) {
         suki_discount: Number(form.suki_discount || 0),
       };
     }
-    if (tab === "purchases") body = { supplier_id: Number(form.supplier_id), receipt_reference: form.receipt_reference, items: [{ product_id: Number(form.product_id), counted_quantity: Number(form.quantity), damaged_quantity: Number(form.damaged_quantity || 0), unit_cost: Number(form.unit_cost) }] };
+    if (tab === "purchases") body = {
+      supplier_id: Number(form.supplier_id),
+      receipt_reference: form.receipt_reference,
+      discrepancy_confirmed: form.discrepancy_confirmed === "true",
+      items: [{
+        product_id: Number(form.product_id),
+        receipt_quantity: Number(form.receipt_quantity),
+        counted_quantity: Number(form.quantity),
+        damaged_quantity: Number(form.damaged_quantity || 0),
+        unit_cost: Number(form.unit_cost),
+      }],
+    };
     if (tab === "suppliers" && editingSupplierId !== null) {
       body = { id: editingSupplierId, name: form.name, contact: form.contact };
       method = "PUT";
@@ -773,8 +784,11 @@ function Operations({ user }: { user: User }) {
     setEditingSupplierId(supplier.id);
     setForm({ name: String(supplier.name ?? ""), contact: String(supplier.contact ?? "") });
   };
+  const purchaseCountsDiffer = form.receipt_quantity !== undefined && form.receipt_quantity !== ""
+    && form.quantity !== undefined && form.quantity !== ""
+    && Number(form.receipt_quantity) !== Number(form.quantity);
   const headers: Record<OperationTab, string[]> = {
-    customers: ["Name","Phone","Suki discount","Status", ...(user.role === "owner" ? ["Actions"] : [])], suppliers: user.role === "owner" ? ["Name","Contact","Actions"] : ["Name","Contact"], purchases: ["Supplier","Reference","Status","Cost"],
+    customers: ["Name","Phone","Suki discount","Status", ...(user.role === "owner" ? ["Actions"] : [])], suppliers: user.role === "owner" ? ["Name","Contact","Actions"] : ["Name","Contact"], purchases: ["Supplier","Reference","Status","Cost","Discrepancy"],
     returns: ["Location","Product","Quantity","Refund","Receipt ID"],
     damaged: ["Location","Product","Quantity","Cost"],
     deliveries: ["Sale","Customer","Destination","Driver","Status","Dispatched","Confirmed", ...(user.role === "owner" || user.role === "warehouse_cashier" ? ["Actions"] : [])],
@@ -793,7 +807,7 @@ function Operations({ user }: { user: User }) {
         ? [<button type="button" onClick={() => editSupplier(d)}>Edit supplier</button>]
         : []),
     ];
-    if (tab === "purchases") return [d.supplier,d.receipt_reference,d.status,`₱${d.total_cost}`];
+    if (tab === "purchases") return [d.supplier,d.receipt_reference,d.status,`₱${d.total_cost}`,d.discrepancy || "—"];
     if (tab === "returns") return [d.location,d.product,d.quantity,`₱${d.refund_amount}`,d.receipt_reference];
     if (tab === "damaged") return [d.location,d.product,d.quantity,`₱${d.absorbed_cost}`];
     if (tab === "deliveries") {
@@ -827,7 +841,16 @@ function Operations({ user }: { user: User }) {
           {tab === "customers" && editingCustomerId === null && <>{input("name","Customer name")}{input("phone","Phone")}<label>Requested Suki discount %<input type="number" min="0" max="100" step="0.01" value={String(form.suki_discount ?? "")} onChange={(e) => setForm({ ...form, suki_discount: e.target.value })} /></label><p className="form-hint">{user.role === "owner" ? "Owner-created Suki discounts are approved immediately." : "Requested discounts use standard wholesale pricing until approved by the owner."}</p></>}
           {tab === "customers" && editingCustomerId !== null && <><label>Suki discount %<input required type="number" min="0" max="100" step="0.01" value={String(form.suki_discount ?? "")} onChange={(e) => setForm({ ...form, suki_discount: e.target.value })} /></label><label>Owner decision<select required value={String(form.suki_status ?? "")} onChange={(e) => setForm({ ...form, suki_status: e.target.value })}><option value="">Select decision</option><option value="approved">Approve discount</option><option value="standard">Use standard pricing</option></select></label><button type="button" className="secondary" onClick={() => { setEditingCustomerId(null); setForm({}); }}>Cancel review</button></>}
           {tab === "suppliers" && <>{input("name","Supplier name")}{input("contact","Contact")}{editingSupplierId !== null && <button type="button" className="secondary" onClick={() => { setEditingSupplierId(null); setForm({}); }}>Cancel edit</button>}</>}
-          {tab === "purchases" && <>{input("supplier_id","Supplier","text",suppliers.map((s) => ({ value: s.id, label: s.name })))}{input("receipt_reference","Receipt reference")}{input("product_id","Product","text",products.map((p) => ({ value: p.id, label: p.name })))}{input("quantity","Counted quantity","number")}{input("damaged_quantity","Damaged quantity","number")}{input("unit_cost","Unit cost","number")}</>}
+          {tab === "purchases" && <>
+            <label>Supplier<select required value={String(form.supplier_id ?? "")} onChange={(e) => setForm({ ...form, supplier_id: e.target.value })}><option value="">Select supplier</option>{suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></label>
+            <label>Receipt reference<input required maxLength={200} value={String(form.receipt_reference ?? "")} onChange={(e) => setForm({ ...form, receipt_reference: e.target.value })} /></label>
+            <label>Product<select required value={String(form.product_id ?? "")} onChange={(e) => setForm({ ...form, product_id: e.target.value })}><option value="">Select product</option>{products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}</select></label>
+            <label>Receipt quantity<input required type="number" min="0" step="1" value={String(form.receipt_quantity ?? "")} onChange={(e) => setForm({ ...form, receipt_quantity: e.target.value })} /></label>
+            <label>Counted quantity<input required type="number" min="0" step="1" value={String(form.quantity ?? "")} onChange={(e) => setForm({ ...form, quantity: e.target.value })} /></label>
+            <label>Damaged quantity<input required type="number" min="0" step="1" value={String(form.damaged_quantity ?? "0")} onChange={(e) => setForm({ ...form, damaged_quantity: e.target.value })} /></label>
+            <label>Unit cost<input required type="number" min="0" step="0.01" value={String(form.unit_cost ?? "")} onChange={(e) => setForm({ ...form, unit_cost: e.target.value })} /></label>
+            {purchaseCountsDiffer && <label className="checkbox-label"><input required type="checkbox" checked={form.discrepancy_confirmed === "true"} onChange={(e) => setForm({ ...form, discrepancy_confirmed: String(e.target.checked) })} /> I have flagged the difference between the receipt and physical count.</label>}
+          </>}
           {tab === "returns" && <>
             <label>Receipt / sale ID<input required type="number" min="1" step="1" value={String(form.receipt_reference || "")} onChange={(e) => setForm({ ...form, receipt_reference: e.target.value })} /></label>
             <label>Product on receipt<select required value={String(form.product_id || "")} onChange={(e) => setForm({ ...form, product_id: e.target.value })}><option value="">Select product</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>

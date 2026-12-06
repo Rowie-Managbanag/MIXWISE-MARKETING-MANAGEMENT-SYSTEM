@@ -90,10 +90,12 @@ type Querier interface {
 	LockEmployeeWageBalance(ctx context.Context, employeeID int64) (string, error)
 	LockInventoryCountQuantity(ctx context.Context, arg LockInventoryCountQuantityParams) (int32, error)
 	LockOutstandingAdvances(ctx context.Context, employeeID int64) ([]LockOutstandingAdvancesRow, error)
+	LockPurchaseReceiptReference(ctx context.Context, receiptReference string) error
 	LockSaleReceipt(ctx context.Context, saleID int64) (LockSaleReceiptRow, error)
 	MarkAdvanceDisbursed(ctx context.Context, arg MarkAdvanceDisbursedParams) error
 	MarkStockTransferReceived(ctx context.Context, arg MarkStockTransferReceivedParams) error
 	MarkStockTransferReleased(ctx context.Context, arg MarkStockTransferReleasedParams) error
+	PurchaseReceiptReferenceExists(ctx context.Context, receiptReference string) (bool, error)
 	RecordAttendance(ctx context.Context, employeeID int64) error
 	RejectAdvance(ctx context.Context, arg RejectAdvanceParams) error
 	RejectStockTransfer(ctx context.Context, arg RejectStockTransferParams) error

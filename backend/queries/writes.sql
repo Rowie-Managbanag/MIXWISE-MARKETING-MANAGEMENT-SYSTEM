@@ -199,6 +199,7 @@ INSERT INTO purchase_orders (
     receipt_reference,
     status,
     total_cost,
+    discrepancy,
     received_at,
     created_by
 )
@@ -207,10 +208,25 @@ VALUES (
     sqlc.arg(receipt_reference)::text,
     'completed',
     sqlc.arg(total_cost)::double precision::numeric,
+    sqlc.arg(discrepancy)::text,
     NOW(),
     sqlc.arg(created_by)::bigint
 )
 RETURNING id;
+
+-- name: LockPurchaseReceiptReference :exec
+SELECT pg_advisory_xact_lock(
+    hashtext('mixwise.purchase_receipt'),
+    hashtext(lower(btrim(sqlc.arg(receipt_reference)::text)))
+);
+
+-- name: PurchaseReceiptReferenceExists :one
+SELECT EXISTS (
+    SELECT 1
+    FROM purchase_orders
+    WHERE receipt_reference IS NOT NULL
+      AND lower(btrim(receipt_reference)) = lower(btrim(sqlc.arg(receipt_reference)::text))
+);
 
 -- name: CreatePurchaseOrderItem :exec
 INSERT INTO purchase_order_items (

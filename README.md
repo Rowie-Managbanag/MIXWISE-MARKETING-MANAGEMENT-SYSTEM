@@ -56,6 +56,8 @@ Cash advances move through `pending`, `approved`, `disbursed`, and `deducted` (o
 
 Bottle refunds require a completed sale ID (the receipt ID) and a product from that sale. The backend checks the unreturned quantity, derives the refund from the bottle-deposit amount recorded on the sale item, and records the returned empties at the sale location. Migration 005 seeds the new per-item deposit field on legacy sales from current product settings; new sales capture the exact deposit at sale time.
 
+Supplier stock-ins record receipt and physical counts separately, require the cashier to acknowledge count differences, and prevent reuse of a receipt reference. The discrepancy and full received batch cost are retained, including the cost of damaged units; sellable inventory excludes those damaged units.
+
 After checkout, the sales screen displays an itemized receipt with the sale timestamp, products, prices, discounts, bottle deposits, location, and wholesale customer when applicable. Cashiers can print the receipt without printing the rest of the application.
 
 Owner reports can be filtered by inclusive start/end dates and location, then exported as CSV or printed. They include fast- and slow-moving product views, including products with zero sales in the selected period. Payroll costs are not assigned to a location in reports, so location-filtered reports do not calculate estimated profit.

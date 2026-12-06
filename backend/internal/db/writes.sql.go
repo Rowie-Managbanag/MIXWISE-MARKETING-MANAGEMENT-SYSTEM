@@ -312,6 +312,7 @@ INSERT INTO purchase_orders (
     receipt_reference,
     status,
     total_cost,
+    discrepancy,
     received_at,
     created_by
 )
@@ -320,8 +321,9 @@ VALUES (
     $2::text,
     'completed',
     $3::double precision::numeric,
+    $4::text,
     NOW(),
-    $4::bigint
+    $5::bigint
 )
 RETURNING id
 `
@@ -330,6 +332,7 @@ type CreatePurchaseOrderParams struct {
 	SupplierID       int64   `json:"supplier_id"`
 	ReceiptReference string  `json:"receipt_reference"`
 	TotalCost        float64 `json:"total_cost"`
+	Discrepancy      string  `json:"discrepancy"`
 	CreatedBy        int64   `json:"created_by"`
 }
 
@@ -338,6 +341,7 @@ func (q *Queries) CreatePurchaseOrder(ctx context.Context, arg CreatePurchaseOrd
 		arg.SupplierID,
 		arg.ReceiptReference,
 		arg.TotalCost,
+		arg.Discrepancy,
 		arg.CreatedBy,
 	)
 	var id int64
@@ -589,6 +593,34 @@ func (q *Queries) GetTodayLocationSales(ctx context.Context, location string) (f
 	var total float64
 	err := row.Scan(&total)
 	return total, err
+}
+
+const lockPurchaseReceiptReference = `-- name: LockPurchaseReceiptReference :exec
+SELECT pg_advisory_xact_lock(
+    hashtext('mixwise.purchase_receipt'),
+    hashtext(lower(btrim($1::text)))
+)
+`
+
+func (q *Queries) LockPurchaseReceiptReference(ctx context.Context, receiptReference string) error {
+	_, err := q.db.Exec(ctx, lockPurchaseReceiptReference, receiptReference)
+	return err
+}
+
+const purchaseReceiptReferenceExists = `-- name: PurchaseReceiptReferenceExists :one
+SELECT EXISTS (
+    SELECT 1
+    FROM purchase_orders
+    WHERE receipt_reference IS NOT NULL
+      AND lower(btrim(receipt_reference)) = lower(btrim($1::text))
+)
+`
+
+func (q *Queries) PurchaseReceiptReferenceExists(ctx context.Context, receiptReference string) (bool, error) {
+	row := q.db.QueryRow(ctx, purchaseReceiptReferenceExists, receiptReference)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const recordAttendance = `-- name: RecordAttendance :exec

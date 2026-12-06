@@ -123,6 +123,44 @@ func TestCalculateEstimatedProfitIncludesOperatingCosts(t *testing.T) {
 	}
 }
 
+func TestValidatePurchaseStockInRecordsDiscrepanciesAndFullCost(t *testing.T) {
+	receiptQuantity := 10
+	items := []purchaseStockInItem{{
+		ProductID:       4,
+		ReceiptQuantity: &receiptQuantity,
+		CountedQuantity: 9,
+		DamagedQuantity: 2,
+		UnitCost:        5,
+	}}
+
+	if _, _, err := validatePurchaseStockIn(1, "RC-104", items, false); err == nil {
+		t.Fatal("expected an unconfirmed receipt discrepancy to be rejected")
+	}
+
+	totalCost, discrepancy, err := validatePurchaseStockIn(1, "RC-104", items, true)
+	if err != nil {
+		t.Fatalf("validatePurchaseStockIn() error = %v", err)
+	}
+	if totalCost != 45 {
+		t.Fatalf("total cost = %v, want 45 including damaged goods", totalCost)
+	}
+	if discrepancy == "" {
+		t.Fatal("expected receipt/count mismatch to be recorded")
+	}
+}
+
+func TestValidatePurchaseStockInRejectsInvalidDamagedQuantity(t *testing.T) {
+	items := []purchaseStockInItem{{
+		ProductID:       4,
+		CountedQuantity: 2,
+		DamagedQuantity: 3,
+		UnitCost:        5,
+	}}
+	if _, _, err := validatePurchaseStockIn(1, "RC-104", items, true); err == nil {
+		t.Fatal("expected damaged quantity greater than counted quantity to be rejected")
+	}
+}
+
 func TestRequireRoleAllowsOwner(t *testing.T) {
 	secret := []byte("test-secret")
 	server := &Server{secret: secret}

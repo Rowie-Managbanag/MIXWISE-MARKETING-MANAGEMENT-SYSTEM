@@ -102,6 +102,8 @@ button:hover { background: #164936; }
 .grid-form button { grid-column: 1 / -1; }
 .form-message { color: #346a54; font-size: 13px; }
 .form-hint { grid-column: 1 / -1; margin: -8px 0 0; color: #71827c; font-size: 12px; }
+.checkbox-label { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
+.checkbox-label input { width: 18px; height: 18px; flex: 0 0 auto; padding: 0; }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; }
 th { padding: 10px 12px; color: #7b8a85; background: #f5f8f6; text-align: left; font-size: 12px; text-transform: uppercase; }

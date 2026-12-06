@@ -1739,6 +1739,51 @@ func (s *Server) suppliers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 405, map[string]string{"error": "method not allowed"})
 }
 
+type purchaseStockInItem struct {
+	ProductID       int64   `json:"product_id"`
+	ReceiptQuantity *int    `json:"receipt_quantity"`
+	CountedQuantity int     `json:"counted_quantity"`
+	DamagedQuantity int     `json:"damaged_quantity"`
+	UnitCost        float64 `json:"unit_cost"`
+}
+
+func validatePurchaseStockIn(supplierID int64, receiptReference string, items []purchaseStockInItem, discrepancyConfirmed bool) (float64, string, error) {
+	receiptReference = strings.TrimSpace(receiptReference)
+	if supplierID <= 0 || receiptReference == "" || len(receiptReference) > 200 || len(items) == 0 {
+		return 0, "", errors.New("supplier, receipt reference, and at least one item are required")
+	}
+
+	var totalCost float64
+	var discrepancies []string
+	for _, item := range items {
+		receiptQuantity := item.CountedQuantity
+		if item.ReceiptQuantity != nil {
+			receiptQuantity = *item.ReceiptQuantity
+		}
+		if item.ProductID <= 0 || receiptQuantity < 0 || item.CountedQuantity < 0 ||
+			item.DamagedQuantity < 0 || item.DamagedQuantity > item.CountedQuantity ||
+			(receiptQuantity == 0 && item.CountedQuantity == 0) ||
+			math.IsNaN(item.UnitCost) || math.IsInf(item.UnitCost, 0) || item.UnitCost < 0 {
+			return 0, "", errors.New("each item requires valid quantities, product, and unit cost")
+		}
+
+		totalCost += float64(item.CountedQuantity) * item.UnitCost
+		if math.IsNaN(totalCost) || math.IsInf(totalCost, 0) {
+			return 0, "", errors.New("purchase total is outside the supported range")
+		}
+		if receiptQuantity != item.CountedQuantity {
+			discrepancies = append(discrepancies, fmt.Sprintf(
+				"product %d: receipt quantity %d, counted quantity %d",
+				item.ProductID, receiptQuantity, item.CountedQuantity,
+			))
+		}
+	}
+	if len(discrepancies) > 0 && !discrepancyConfirmed {
+		return 0, "", errors.New("confirm that receipt quantity differences have been flagged")
+	}
+	return totalCost, strings.Join(discrepancies, "; "), nil
+}
+
 func (s *Server) purchases(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		rows, err := s.queries.ListPurchaseOrders(r.Context())
@@ -1759,19 +1804,21 @@ func (s *Server) purchases(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodPost {
 		var input struct {
-			SupplierID       int64  `json:"supplier_id"`
-			ReceiptReference string `json:"receipt_reference"`
-			Items            []struct {
-				ProductID       int64   `json:"product_id"`
-				CountedQuantity int     `json:"counted_quantity"`
-				DamagedQuantity int     `json:"damaged_quantity"`
-				UnitCost        float64 `json:"unit_cost"`
-			} `json:"items"`
+			SupplierID           int64                 `json:"supplier_id"`
+			ReceiptReference     string                `json:"receipt_reference"`
+			DiscrepancyConfirmed bool                  `json:"discrepancy_confirmed"`
+			Items                []purchaseStockInItem `json:"items"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || len(input.Items) == 0 {
-			writeJSON(w, 400, map[string]string{"error": "items are required"})
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid stock-in request"})
 			return
 		}
+		total, discrepancy, err := validatePurchaseStockIn(input.SupplierID, input.ReceiptReference, input.Items, input.DiscrepancyConfirmed)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		input.ReceiptReference = strings.TrimSpace(input.ReceiptReference)
 		tx, err := s.db.Begin(r.Context())
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
@@ -1780,26 +1827,36 @@ func (s *Server) purchases(w http.ResponseWriter, r *http.Request) {
 		defer tx.Rollback(r.Context())
 		queries := dbgen.New(tx)
 		claims, _ := claimsFromRequest(r, s.secret)
-		var total float64
-		for _, item := range input.Items {
-			total += float64(item.CountedQuantity-item.DamagedQuantity) * item.UnitCost
+		if err = queries.LockPurchaseReceiptReference(r.Context(), strings.TrimSpace(input.ReceiptReference)); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not validate receipt reference"})
+			return
+		}
+		exists, err := queries.PurchaseReceiptReferenceExists(r.Context(), strings.TrimSpace(input.ReceiptReference))
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not validate receipt reference"})
+			return
+		}
+		if exists {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "supplier receipt reference has already been recorded"})
+			return
 		}
 		purchaseID, err := queries.CreatePurchaseOrder(r.Context(), dbgen.CreatePurchaseOrderParams{
 			SupplierID: input.SupplierID, ReceiptReference: input.ReceiptReference,
-			TotalCost: total, CreatedBy: claims.UserID,
+			TotalCost: total, Discrepancy: discrepancy, CreatedBy: claims.UserID,
 		})
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
 		for _, item := range input.Items {
-			sellable := item.CountedQuantity - item.DamagedQuantity
-			if sellable < 0 {
-				sellable = 0
+			receiptQuantity := item.CountedQuantity
+			if item.ReceiptQuantity != nil {
+				receiptQuantity = *item.ReceiptQuantity
 			}
+			sellable := item.CountedQuantity - item.DamagedQuantity
 			err = queries.CreatePurchaseOrderItem(r.Context(), dbgen.CreatePurchaseOrderItemParams{
 				PurchaseOrderID: purchaseID, ProductID: item.ProductID,
-				OrderedQuantity: int64(item.CountedQuantity), ReceivedQuantity: int64(item.CountedQuantity),
+				OrderedQuantity: int64(receiptQuantity), ReceivedQuantity: int64(item.CountedQuantity),
 				DamagedQuantity: int64(item.DamagedQuantity), UnitCost: item.UnitCost,
 			})
 			if err != nil {
@@ -1814,7 +1871,8 @@ func (s *Server) purchases(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			cost := item.UnitCost
-			if err = s.recordStockTransaction(r, queries, "warehouse", item.ProductID, "stock_in", sellable, fmt.Sprintf("purchase:%d", purchaseID), &cost); err != nil {
+			reference := fmt.Sprintf("purchase:%d", purchaseID)
+			if err = s.recordStockTransaction(r, queries, "warehouse", item.ProductID, "stock_in", item.CountedQuantity, reference, &cost); err != nil {
 				writeJSON(w, 500, map[string]string{"error": err.Error()})
 				return
 			}
@@ -1827,6 +1885,10 @@ func (s *Server) purchases(w http.ResponseWriter, r *http.Request) {
 					writeJSON(w, 500, map[string]string{"error": err.Error()})
 					return
 				}
+				if err = s.recordStockTransaction(r, queries, "warehouse", item.ProductID, "damage", -item.DamagedQuantity, reference, &cost); err != nil {
+					writeJSON(w, 500, map[string]string{"error": err.Error()})
+					return
+				}
 			}
 		}
 		if err = tx.Commit(r.Context()); err != nil {
@@ -1834,7 +1896,7 @@ func (s *Server) purchases(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.audit(r, "completed", "purchase_order", purchaseID, "supplier stock-in completed")
-		writeJSON(w, 201, map[string]any{"id": purchaseID, "total_cost": total})
+		writeJSON(w, http.StatusCreated, map[string]any{"id": purchaseID, "total_cost": total, "discrepancy": discrepancy})
 		return
 	}
 	writeJSON(w, 405, map[string]string{"error": "method not allowed"})
