@@ -27,13 +27,17 @@ WHERE (sqlc.arg(start_date)::text = '' OR paid_at >= sqlc.arg(start_date)::date)
   AND (sqlc.arg(end_date)::text = '' OR paid_at < sqlc.arg(end_date)::date + INTERVAL '1 day');
 
 -- name: GetReportProductMovement :many
-SELECT p.name AS product, COALESCE(SUM(si.quantity), 0)::bigint AS units_sold
-FROM sale_items si
-JOIN products p ON p.id = si.product_id
-JOIN sales s ON s.id = si.sale_id
-WHERE s.status = 'completed'
-  AND (sqlc.arg(start_date)::text = '' OR s.created_at >= sqlc.arg(start_date)::date)
-  AND (sqlc.arg(end_date)::text = '' OR s.created_at < sqlc.arg(end_date)::date + INTERVAL '1 day')
-  AND (sqlc.arg(location)::text = 'all' OR s.location = sqlc.arg(location)::text)
-GROUP BY p.id, p.name
+SELECT p.name AS product, COALESCE(movement.units_sold, 0)::bigint AS units_sold
+FROM products p
+LEFT JOIN (
+    SELECT si.product_id, SUM(si.quantity)::bigint AS units_sold
+    FROM sale_items si
+    JOIN sales s ON s.id = si.sale_id
+    WHERE s.status = 'completed'
+      AND (sqlc.arg(start_date)::text = '' OR s.created_at >= sqlc.arg(start_date)::date)
+      AND (sqlc.arg(end_date)::text = '' OR s.created_at < sqlc.arg(end_date)::date + INTERVAL '1 day')
+      AND (sqlc.arg(location)::text = 'all' OR s.location = sqlc.arg(location)::text)
+    GROUP BY si.product_id
+) movement ON movement.product_id = p.id
+WHERE p.active = true
 ORDER BY units_sold DESC, p.name;

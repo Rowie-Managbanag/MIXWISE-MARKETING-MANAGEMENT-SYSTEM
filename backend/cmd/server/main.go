@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -2458,8 +2459,24 @@ func (s *Server) reports(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	movement := make([]map[string]any, 0)
+	fastMoving := make([]map[string]any, 0)
 	for _, row := range rows {
-		movement = append(movement, map[string]any{"product": row.Product, "units_sold": row.UnitsSold})
+		item := map[string]any{"product": row.Product, "units_sold": row.UnitsSold}
+		movement = append(movement, item)
+		if row.UnitsSold > 0 {
+			fastMoving = append(fastMoving, item)
+		}
+	}
+	slowRows := append([]dbgen.GetReportProductMovementRow(nil), rows...)
+	sort.Slice(slowRows, func(i, j int) bool {
+		if slowRows[i].UnitsSold == slowRows[j].UnitsSold {
+			return slowRows[i].Product < slowRows[j].Product
+		}
+		return slowRows[i].UnitsSold < slowRows[j].UnitsSold
+	})
+	slowMoving := make([]map[string]any, 0, len(slowRows))
+	for _, row := range slowRows {
+		slowMoving = append(slowMoving, map[string]any{"product": row.Product, "units_sold": row.UnitsSold})
 	}
 	var estimatedProfit any
 	if filters.Location == "all" {
@@ -2471,11 +2488,13 @@ func (s *Server) reports(w http.ResponseWriter, r *http.Request) {
 			"end_date":   endDate,
 			"location":   filters.Location,
 		},
-		"sales_total":      salesTotal,
-		"purchase_cost":    purchaseCost,
-		"payroll_cost":     payrollCost,
-		"estimated_profit": estimatedProfit,
-		"product_movement": movement,
+		"sales_total":       salesTotal,
+		"purchase_cost":     purchaseCost,
+		"payroll_cost":      payrollCost,
+		"estimated_profit":  estimatedProfit,
+		"product_movement":  movement,
+		"fast_moving_items": fastMoving,
+		"slow_moving_items": slowMoving,
 	})
 }
 

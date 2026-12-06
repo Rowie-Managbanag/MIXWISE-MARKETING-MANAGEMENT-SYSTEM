@@ -29,15 +29,19 @@ func (q *Queries) GetReportPayrollCost(ctx context.Context, arg GetReportPayroll
 }
 
 const getReportProductMovement = `-- name: GetReportProductMovement :many
-SELECT p.name AS product, COALESCE(SUM(si.quantity), 0)::bigint AS units_sold
-FROM sale_items si
-JOIN products p ON p.id = si.product_id
-JOIN sales s ON s.id = si.sale_id
-WHERE s.status = 'completed'
-  AND ($1::text = '' OR s.created_at >= $1::date)
-  AND ($2::text = '' OR s.created_at < $2::date + INTERVAL '1 day')
-  AND ($3::text = 'all' OR s.location = $3::text)
-GROUP BY p.id, p.name
+SELECT p.name AS product, COALESCE(movement.units_sold, 0)::bigint AS units_sold
+FROM products p
+LEFT JOIN (
+    SELECT si.product_id, SUM(si.quantity)::bigint AS units_sold
+    FROM sale_items si
+    JOIN sales s ON s.id = si.sale_id
+    WHERE s.status = 'completed'
+      AND ($1::text = '' OR s.created_at >= $1::date)
+      AND ($2::text = '' OR s.created_at < $2::date + INTERVAL '1 day')
+      AND ($3::text = 'all' OR s.location = $3::text)
+    GROUP BY si.product_id
+) movement ON movement.product_id = p.id
+WHERE p.active = true
 ORDER BY units_sold DESC, p.name
 `
 

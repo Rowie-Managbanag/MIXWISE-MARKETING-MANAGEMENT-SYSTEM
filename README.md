@@ -42,4 +42,4 @@ Cash advances move through `pending`, `approved`, `disbursed`, and `deducted` (o
 
 Bottle refunds require a completed sale ID (the receipt ID) and a product from that sale. The backend checks the unreturned quantity, derives the refund from the bottle-deposit amount recorded on the sale item, and records the returned empties at the sale location. Migration 005 seeds the new per-item deposit field on legacy sales from current product settings; new sales capture the exact deposit at sale time.
 
-Owner reports can be filtered by inclusive start/end dates and location, then exported as CSV or printed. Payroll costs are not assigned to a location, so location-filtered reports do not calculate estimated profit.
+Owner reports can be filtered by inclusive start/end dates and location, then exported as CSV or printed. They include fast- and slow-moving product views, including products with zero sales in the selected period. Payroll costs are not assigned to a location in reports, so location-filtered reports do not calculate estimated profit.

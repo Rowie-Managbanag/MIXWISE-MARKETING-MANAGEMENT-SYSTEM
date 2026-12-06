@@ -143,6 +143,8 @@ type Report = {
   payroll_cost: number;
   estimated_profit: number | null;
   product_movement: Array<{ product: string; units_sold: number }>;
+  fast_moving_items: Array<{ product: string; units_sold: number }>;
+  slow_moving_items: Array<{ product: string; units_sold: number }>;
 };
 
 function errorMessage(error: unknown): string {
@@ -677,8 +679,11 @@ function Reports() {
       ["Payroll cost (not location-allocated)", Number(report.payroll_cost).toFixed(2)],
       ["Estimated profit", report.estimated_profit == null ? "Unavailable for location-filtered reports" : Number(report.estimated_profit).toFixed(2)],
       [],
-      ["Product", "Units sold"],
-      ...(report.product_movement || []).map((item) => [item.product, item.units_sold]),
+      ["Fast-moving items", "Product", "Units sold"],
+      ...(report.fast_moving_items || []).map((item) => ["", item.product, item.units_sold]),
+      [],
+      ["Slow-moving items", "Product", "Units sold"],
+      ...(report.slow_moving_items || []).map((item) => ["", item.product, item.units_sold]),
     ];
     const csv = rows.map((row) => row.map((value) => `"${String(value ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
     const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" });
@@ -708,7 +713,10 @@ function Reports() {
         <StatCard label="Estimated profit" value={!report ? "—" : report.estimated_profit == null ? "N/A" : `₱${Number(report.estimated_profit).toLocaleString()}`} tone="violet" />
       </div>
       <p className="report-note">Payroll is not attributed to a location. Estimated profit is shown only when all locations are selected; store reports exclude warehouse purchases.</p>
-      <article className="panel"><h2>Product movement</h2><DataTable headers={["Product","Units sold"]} rows={(report?.product_movement || []).map((m) => [m.product,m.units_sold])} /></article>
+      <div className="two-column">
+        <article className="panel"><h2>Fast-moving items</h2><DataTable headers={["Product","Units sold"]} rows={(report?.fast_moving_items || []).map((item) => [item.product,item.units_sold])} /></article>
+        <article className="panel"><h2>Slow-moving items (including no sales)</h2><DataTable headers={["Product","Units sold"]} rows={(report?.slow_moving_items || []).map((item) => [item.product,item.units_sold])} /></article>
+      </div>
     </section>
   );
 }
