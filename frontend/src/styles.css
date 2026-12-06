@@ -104,6 +104,8 @@ button:hover { background: #164936; }
 .form-hint { grid-column: 1 / -1; margin: -8px 0 0; color: #71827c; font-size: 12px; }
 .checkbox-label { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
 .checkbox-label input { width: 18px; height: 18px; flex: 0 0 auto; padding: 0; }
+.purchase-item-row { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; padding: 12px; border: 1px solid #d6dfda; border-radius: 9px; }
+.purchase-item-row h3, .purchase-item-row .remove-transfer-item { grid-column: 1 / -1; margin: 0; }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; }
 th { padding: 10px 12px; color: #7b8a85; background: #f5f8f6; text-align: left; font-size: 12px; text-transform: uppercase; }

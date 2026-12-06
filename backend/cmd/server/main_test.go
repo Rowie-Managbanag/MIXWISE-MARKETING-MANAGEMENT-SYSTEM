@@ -125,13 +125,16 @@ func TestCalculateEstimatedProfitIncludesOperatingCosts(t *testing.T) {
 
 func TestValidatePurchaseStockInRecordsDiscrepanciesAndFullCost(t *testing.T) {
 	receiptQuantity := 10
-	items := []purchaseStockInItem{{
-		ProductID:       4,
-		ReceiptQuantity: &receiptQuantity,
-		CountedQuantity: 9,
-		DamagedQuantity: 2,
-		UnitCost:        5,
-	}}
+	items := []purchaseStockInItem{
+		{
+			ProductID:       4,
+			ReceiptQuantity: &receiptQuantity,
+			CountedQuantity: 9,
+			DamagedQuantity: 2,
+			UnitCost:        5,
+		},
+		{ProductID: 5, CountedQuantity: 3, UnitCost: 7},
+	}
 
 	if _, _, err := validatePurchaseStockIn(1, "RC-104", items, false); err == nil {
 		t.Fatal("expected an unconfirmed receipt discrepancy to be rejected")
@@ -141,8 +144,8 @@ func TestValidatePurchaseStockInRecordsDiscrepanciesAndFullCost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("validatePurchaseStockIn() error = %v", err)
 	}
-	if totalCost != 45 {
-		t.Fatalf("total cost = %v, want 45 including damaged goods", totalCost)
+	if totalCost != 66 {
+		t.Fatalf("total cost = %v, want 66 including damaged goods and all receipt lines", totalCost)
 	}
 	if discrepancy == "" {
 		t.Fatal("expected receipt/count mismatch to be recorded")
