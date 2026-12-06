@@ -496,13 +496,16 @@ function Inventory({ user }: { user: User }) {
         ])} />
       </article>}
       <div className={`two-column ${canRequestTransfer ? "" : "single-column"}`}>
-        {canRequestTransfer && <article className="panel"><h2>Request stock transfer</h2><form className="grid-form" onSubmit={requestTransfer}>
-          {form.items.map((item, index) => <div className="transfer-item-row" key={index}>
-            <label>Product<select required value={item.product_id} onChange={(e) => updateTransferItem(index, "product_id", e.target.value)}><option value="">Select product</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+        {canRequestTransfer && <article className="panel"><h2>Request warehouse-to-store transfer</h2><p className="form-hint transfer-help">Add existing catalog products and quantities to one transfer request. This does not create a product or add stock.</p><form className="grid-form" onSubmit={requestTransfer}>
+          {form.items.map((item, index) => <div className="stock-transfer-item" key={index}>
+            <div className="transfer-item-heading">
+              <h3>Item {index + 1}</h3>
+              {form.items.length > 1 && <button type="button" className="remove-transfer-item" onClick={() => setForm((current) => ({ ...current, items: current.items.filter((_, itemIndex) => itemIndex !== index) }))}>Remove item</button>}
+            </div>
+            <label>Product<select required value={item.product_id} onChange={(e) => updateTransferItem(index, "product_id", e.target.value)}><option value="">Select product</option>{products.filter((product) => !form.items.some((selected, selectedIndex) => selectedIndex !== index && Number(selected.product_id) === product.id)).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
             <label>Quantity<input type="number" min="1" required value={item.quantity} onChange={(e) => updateTransferItem(index, "quantity", e.target.value)} /></label>
-            {form.items.length > 1 && <button type="button" className="remove-transfer-item" onClick={() => setForm((current) => ({ ...current, items: current.items.filter((_, itemIndex) => itemIndex !== index) }))}>Remove</button>}
           </div>)}
-          <button type="button" className="add-transfer-item" onClick={() => setForm((current) => ({ ...current, items: [...current.items, { product_id: "", quantity: "1" }] }))}>Add another product</button>
+          <button type="button" className="add-transfer-item" disabled={form.items.length >= products.length} onClick={() => setForm((current) => ({ ...current, items: [...current.items, { product_id: "", quantity: "1" }] }))}>{form.items.length >= products.length ? `Maximum of ${products.length} ${products.length === 1 ? "item" : "items"} per request` : "Add item to transfer"}</button>
           <button type="submit">Submit request</button>
         </form></article>}
         <article className="panel"><h2>Stock by location</h2><DataTable headers={["Location","Product","Quantity","Empty bottles","Reorder level","Status"]} rows={items.map((i) => [

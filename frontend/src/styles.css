@@ -113,6 +113,11 @@ button:disabled { opacity: .56; cursor: not-allowed; box-shadow: none; transform
 .table-actions button { height: 34px; padding: 0 10px; font-size: 12px; }
 .transfer-item-row { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0,1fr) 100px auto; align-items: end; gap: 10px; }
 .transfer-item-row button { height: 44px; padding: 0 12px; }
+.transfer-help { max-width: 52ch; margin: -8px 0 16px; line-height: 1.5; }
+.stock-transfer-item { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0,1fr) 112px; align-items: end; gap: 12px; padding: 14px; border: 1px solid #dfe9e3; border-radius: 14px; background: linear-gradient(145deg, #fff, #f8fbf9); }
+.transfer-item-heading { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.transfer-item-heading h3 { margin: 0; color: #355a49; font-size: 13px; font-weight: 800; }
+.stock-transfer-item .remove-transfer-item { width: auto; min-width: 88px; min-height: 34px; height: 36px; padding: 6px 12px; font-size: 12px; }
 .remove-transfer-item { background: #7d3c36; }
 .remove-transfer-item:hover { background: #652e29; }
 .add-transfer-item { grid-column: 1 / -1; background: #edf2ef; color: #355a49; }
@@ -175,6 +180,7 @@ label input[type="checkbox"] { width: 16px; height: 16px; margin-right: 8px; box
   .report-actions { width: 100%; }
   .report-actions button { flex: 1 1 120px; }
   .transfer-item-row, .purchase-item-row { grid-template-columns: minmax(0,1fr); }
+  .stock-transfer-item { grid-template-columns: minmax(0,1fr) 92px; gap: 10px; }
   .transfer-item-row button { grid-column: 1; }
 }
 
