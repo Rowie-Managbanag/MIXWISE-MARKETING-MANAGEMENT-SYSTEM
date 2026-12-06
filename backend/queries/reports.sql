@@ -42,11 +42,11 @@ FROM purchase_orders
 WHERE status = 'completed'
   AND (
       sqlc.arg(start_date)::text = ''
-      OR COALESCE(received_at, created_at) >= sqlc.arg(start_date)::date
+      OR COALESCE(supplier_receipt_date, received_at::date, created_at::date) >= sqlc.arg(start_date)::date
   )
   AND (
       sqlc.arg(end_date)::text = ''
-      OR COALESCE(received_at, created_at) < sqlc.arg(end_date)::date + INTERVAL '1 day'
+      OR COALESCE(supplier_receipt_date, received_at::date, created_at::date) < sqlc.arg(end_date)::date + 1
   )
   AND (sqlc.arg(location)::text = 'all' OR sqlc.arg(location)::text = 'warehouse');
 

@@ -153,15 +153,16 @@ type Product struct {
 }
 
 type PurchaseOrder struct {
-	ID               int64              `json:"id"`
-	SupplierID       pgtype.Int8        `json:"supplier_id"`
-	ReceiptReference pgtype.Text        `json:"receipt_reference"`
-	Status           string             `json:"status"`
-	TotalCost        pgtype.Numeric     `json:"total_cost"`
-	ReceivedAt       pgtype.Timestamptz `json:"received_at"`
-	Discrepancy      pgtype.Text        `json:"discrepancy"`
-	CreatedBy        pgtype.Int8        `json:"created_by"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	ID                  int64              `json:"id"`
+	SupplierID          pgtype.Int8        `json:"supplier_id"`
+	ReceiptReference    pgtype.Text        `json:"receipt_reference"`
+	Status              string             `json:"status"`
+	TotalCost           pgtype.Numeric     `json:"total_cost"`
+	ReceivedAt          pgtype.Timestamptz `json:"received_at"`
+	Discrepancy         pgtype.Text        `json:"discrepancy"`
+	CreatedBy           pgtype.Int8        `json:"created_by"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	SupplierReceiptDate pgtype.Date        `json:"supplier_receipt_date"`
 }
 
 type PurchaseOrderItem struct {
@@ -172,6 +173,7 @@ type PurchaseOrderItem struct {
 	ReceivedQuantity int32          `json:"received_quantity"`
 	DamagedQuantity  int32          `json:"damaged_quantity"`
 	UnitCost         pgtype.Numeric `json:"unit_cost"`
+	ReceiptQuantity  int32          `json:"receipt_quantity"`
 }
 
 type Sale struct {

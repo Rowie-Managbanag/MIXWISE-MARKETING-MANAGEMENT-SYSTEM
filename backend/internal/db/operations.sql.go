@@ -122,6 +122,7 @@ SELECT
     po.id,
     COALESCE(s.name, '') AS supplier,
     COALESCE(po.receipt_reference, '') AS receipt_reference,
+    po.supplier_receipt_date,
     po.status,
     po.total_cost::double precision AS total_cost,
     COALESCE(po.discrepancy, '') AS discrepancy,
@@ -132,13 +133,14 @@ ORDER BY po.created_at DESC
 `
 
 type ListPurchaseOrdersRow struct {
-	ID               int64              `json:"id"`
-	Supplier         string             `json:"supplier"`
-	ReceiptReference string             `json:"receipt_reference"`
-	Status           string             `json:"status"`
-	TotalCost        float64            `json:"total_cost"`
-	Discrepancy      string             `json:"discrepancy"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	ID                  int64              `json:"id"`
+	Supplier            string             `json:"supplier"`
+	ReceiptReference    string             `json:"receipt_reference"`
+	SupplierReceiptDate pgtype.Date        `json:"supplier_receipt_date"`
+	Status              string             `json:"status"`
+	TotalCost           float64            `json:"total_cost"`
+	Discrepancy         string             `json:"discrepancy"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
 }
 
 func (q *Queries) ListPurchaseOrders(ctx context.Context) ([]ListPurchaseOrdersRow, error) {
@@ -154,6 +156,7 @@ func (q *Queries) ListPurchaseOrders(ctx context.Context) ([]ListPurchaseOrdersR
 			&i.ID,
 			&i.Supplier,
 			&i.ReceiptReference,
+			&i.SupplierReceiptDate,
 			&i.Status,
 			&i.TotalCost,
 			&i.Discrepancy,

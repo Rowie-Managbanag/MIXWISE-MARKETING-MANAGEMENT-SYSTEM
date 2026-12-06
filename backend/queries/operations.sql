@@ -3,6 +3,7 @@ SELECT
     po.id,
     COALESCE(s.name, '') AS supplier,
     COALESCE(po.receipt_reference, '') AS receipt_reference,
+    po.supplier_receipt_date,
     po.status,
     po.total_cost::double precision AS total_cost,
     COALESCE(po.discrepancy, '') AS discrepancy,

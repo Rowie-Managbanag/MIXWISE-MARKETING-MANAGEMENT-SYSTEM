@@ -90,6 +90,40 @@ func (q *Queries) CloseAttendance(ctx context.Context, arg CloseAttendanceParams
 	return net_wage, err
 }
 
+const completePurchaseOrder = `-- name: CompletePurchaseOrder :execrows
+UPDATE purchase_orders
+SET receipt_reference = $1::text,
+    status = 'completed',
+    total_cost = $2::double precision::numeric,
+    discrepancy = $3::text,
+    supplier_receipt_date = $4::text::date,
+    received_at = NOW()
+WHERE id = $5::bigint
+  AND status = 'pending'
+`
+
+type CompletePurchaseOrderParams struct {
+	ReceiptReference string  `json:"receipt_reference"`
+	TotalCost        float64 `json:"total_cost"`
+	Discrepancy      string  `json:"discrepancy"`
+	ReceiptDate      string  `json:"receipt_date"`
+	ID               int64   `json:"id"`
+}
+
+func (q *Queries) CompletePurchaseOrder(ctx context.Context, arg CompletePurchaseOrderParams) (int64, error) {
+	result, err := q.db.Exec(ctx, completePurchaseOrder,
+		arg.ReceiptReference,
+		arg.TotalCost,
+		arg.Discrepancy,
+		arg.ReceiptDate,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const createAuditLog = `-- name: CreateAuditLog :exec
 INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
 VALUES (
@@ -309,41 +343,26 @@ func (q *Queries) CreatePurchaseDamageRecord(ctx context.Context, arg CreatePurc
 const createPurchaseOrder = `-- name: CreatePurchaseOrder :one
 INSERT INTO purchase_orders (
     supplier_id,
-    receipt_reference,
     status,
     total_cost,
-    discrepancy,
-    received_at,
     created_by
 )
 VALUES (
     $1::bigint,
-    $2::text,
-    'completed',
-    $3::double precision::numeric,
-    $4::text,
-    NOW(),
-    $5::bigint
+    'pending',
+    0,
+    $2::bigint
 )
 RETURNING id
 `
 
 type CreatePurchaseOrderParams struct {
-	SupplierID       int64   `json:"supplier_id"`
-	ReceiptReference string  `json:"receipt_reference"`
-	TotalCost        float64 `json:"total_cost"`
-	Discrepancy      string  `json:"discrepancy"`
-	CreatedBy        int64   `json:"created_by"`
+	SupplierID int64 `json:"supplier_id"`
+	CreatedBy  int64 `json:"created_by"`
 }
 
 func (q *Queries) CreatePurchaseOrder(ctx context.Context, arg CreatePurchaseOrderParams) (int64, error) {
-	row := q.db.QueryRow(ctx, createPurchaseOrder,
-		arg.SupplierID,
-		arg.ReceiptReference,
-		arg.TotalCost,
-		arg.Discrepancy,
-		arg.CreatedBy,
-	)
+	row := q.db.QueryRow(ctx, createPurchaseOrder, arg.SupplierID, arg.CreatedBy)
 	var id int64
 	err := row.Scan(&id)
 	return id, err
@@ -354,6 +373,7 @@ INSERT INTO purchase_order_items (
     purchase_order_id,
     product_id,
     ordered_quantity,
+    receipt_quantity,
     received_quantity,
     damaged_quantity,
     unit_cost
@@ -362,6 +382,7 @@ VALUES (
     $1::bigint,
     $2::bigint,
     $3::bigint::integer,
+    0,
     $4::bigint::integer,
     $5::bigint::integer,
     $6::double precision::numeric
@@ -545,6 +566,81 @@ func (q *Queries) EnsureOwner(ctx context.Context, passwordHash string) error {
 	return err
 }
 
+const getPurchaseOrderForUpdate = `-- name: GetPurchaseOrderForUpdate :one
+SELECT id, COALESCE(supplier_id, 0)::bigint AS supplier_id, status
+FROM purchase_orders
+WHERE id = $1::bigint
+FOR UPDATE
+`
+
+type GetPurchaseOrderForUpdateRow struct {
+	ID         int64  `json:"id"`
+	SupplierID int64  `json:"supplier_id"`
+	Status     string `json:"status"`
+}
+
+func (q *Queries) GetPurchaseOrderForUpdate(ctx context.Context, id int64) (GetPurchaseOrderForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getPurchaseOrderForUpdate, id)
+	var i GetPurchaseOrderForUpdateRow
+	err := row.Scan(&i.ID, &i.SupplierID, &i.Status)
+	return i, err
+}
+
+const getPurchaseOrderItemsByID = `-- name: GetPurchaseOrderItemsByID :many
+SELECT
+    id,
+    purchase_order_id,
+    product_id,
+    ordered_quantity,
+    receipt_quantity,
+    received_quantity,
+    damaged_quantity,
+    unit_cost::double precision AS unit_cost
+FROM purchase_order_items
+WHERE purchase_order_id = $1::bigint
+ORDER BY id
+`
+
+type GetPurchaseOrderItemsByIDRow struct {
+	ID               int64   `json:"id"`
+	PurchaseOrderID  int64   `json:"purchase_order_id"`
+	ProductID        int64   `json:"product_id"`
+	OrderedQuantity  int32   `json:"ordered_quantity"`
+	ReceiptQuantity  int32   `json:"receipt_quantity"`
+	ReceivedQuantity int32   `json:"received_quantity"`
+	DamagedQuantity  int32   `json:"damaged_quantity"`
+	UnitCost         float64 `json:"unit_cost"`
+}
+
+func (q *Queries) GetPurchaseOrderItemsByID(ctx context.Context, purchaseOrderID int64) ([]GetPurchaseOrderItemsByIDRow, error) {
+	rows, err := q.db.Query(ctx, getPurchaseOrderItemsByID, purchaseOrderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetPurchaseOrderItemsByIDRow
+	for rows.Next() {
+		var i GetPurchaseOrderItemsByIDRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PurchaseOrderID,
+			&i.ProductID,
+			&i.OrderedQuantity,
+			&i.ReceiptQuantity,
+			&i.ReceivedQuantity,
+			&i.DamagedQuantity,
+			&i.UnitCost,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getTodayExpectedCash = `-- name: GetTodayExpectedCash :one
 SELECT (
     COALESCE((SELECT SUM(total) FROM sales
@@ -593,6 +689,64 @@ func (q *Queries) GetTodayLocationSales(ctx context.Context, location string) (f
 	var total float64
 	err := row.Scan(&total)
 	return total, err
+}
+
+const listPurchaseOrderItems = `-- name: ListPurchaseOrderItems :many
+SELECT
+    poi.id,
+    poi.purchase_order_id,
+    poi.product_id,
+    p.name AS product,
+    poi.ordered_quantity,
+    poi.receipt_quantity,
+    poi.received_quantity,
+    poi.damaged_quantity,
+    poi.unit_cost::double precision AS unit_cost
+FROM purchase_order_items poi
+JOIN products p ON p.id = poi.product_id
+ORDER BY poi.id
+`
+
+type ListPurchaseOrderItemsRow struct {
+	ID               int64   `json:"id"`
+	PurchaseOrderID  int64   `json:"purchase_order_id"`
+	ProductID        int64   `json:"product_id"`
+	Product          string  `json:"product"`
+	OrderedQuantity  int32   `json:"ordered_quantity"`
+	ReceiptQuantity  int32   `json:"receipt_quantity"`
+	ReceivedQuantity int32   `json:"received_quantity"`
+	DamagedQuantity  int32   `json:"damaged_quantity"`
+	UnitCost         float64 `json:"unit_cost"`
+}
+
+func (q *Queries) ListPurchaseOrderItems(ctx context.Context) ([]ListPurchaseOrderItemsRow, error) {
+	rows, err := q.db.Query(ctx, listPurchaseOrderItems)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPurchaseOrderItemsRow
+	for rows.Next() {
+		var i ListPurchaseOrderItemsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PurchaseOrderID,
+			&i.ProductID,
+			&i.Product,
+			&i.OrderedQuantity,
+			&i.ReceiptQuantity,
+			&i.ReceivedQuantity,
+			&i.DamagedQuantity,
+			&i.UnitCost,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const lockPurchaseReceiptReference = `-- name: LockPurchaseReceiptReference :exec
@@ -692,6 +846,40 @@ func (q *Queries) UpdateDeliveryStatus(ctx context.Context, arg UpdateDeliverySt
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const updatePurchaseOrderItemReceipt = `-- name: UpdatePurchaseOrderItemReceipt :execrows
+UPDATE purchase_order_items
+SET receipt_quantity = $1::bigint::integer,
+    received_quantity = $2::bigint::integer,
+    damaged_quantity = $3::bigint::integer,
+    unit_cost = $4::double precision::numeric
+WHERE id = $5::bigint
+  AND purchase_order_id = $6::bigint
+`
+
+type UpdatePurchaseOrderItemReceiptParams struct {
+	ReceiptQuantity  int64   `json:"receipt_quantity"`
+	ReceivedQuantity int64   `json:"received_quantity"`
+	DamagedQuantity  int64   `json:"damaged_quantity"`
+	UnitCost         float64 `json:"unit_cost"`
+	ID               int64   `json:"id"`
+	PurchaseOrderID  int64   `json:"purchase_order_id"`
+}
+
+func (q *Queries) UpdatePurchaseOrderItemReceipt(ctx context.Context, arg UpdatePurchaseOrderItemReceiptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updatePurchaseOrderItemReceipt,
+		arg.ReceiptQuantity,
+		arg.ReceivedQuantity,
+		arg.DamagedQuantity,
+		arg.UnitCost,
+		arg.ID,
+		arg.PurchaseOrderID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateSupplier = `-- name: UpdateSupplier :execrows

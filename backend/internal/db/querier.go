@@ -17,6 +17,7 @@ type Querier interface {
 	AdjustInventoryForDamage(ctx context.Context, arg AdjustInventoryForDamageParams) (int64, error)
 	ApproveAdvance(ctx context.Context, arg ApproveAdvanceParams) error
 	CloseAttendance(ctx context.Context, arg CloseAttendanceParams) (string, error)
+	CompletePurchaseOrder(ctx context.Context, arg CompletePurchaseOrderParams) (int64, error)
 	CreateAdvanceRequest(ctx context.Context, arg CreateAdvanceRequestParams) (int64, error)
 	CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) error
 	CreateBottleReturn(ctx context.Context, arg CreateBottleReturnParams) (int64, error)
@@ -48,6 +49,8 @@ type Querier interface {
 	GetAdvanceEmployee(ctx context.Context, id int64) (int64, error)
 	GetInventoryUnits(ctx context.Context) (float64, error)
 	GetMonthSales(ctx context.Context) (float64, error)
+	GetPurchaseOrderForUpdate(ctx context.Context, id int64) (GetPurchaseOrderForUpdateRow, error)
+	GetPurchaseOrderItemsByID(ctx context.Context, purchaseOrderID int64) ([]GetPurchaseOrderItemsByIDRow, error)
 	GetReportBottleDeposits(ctx context.Context, arg GetReportBottleDepositsParams) (float64, error)
 	GetReportBottleRefunds(ctx context.Context, arg GetReportBottleRefundsParams) (float64, error)
 	GetReportExpenses(ctx context.Context, arg GetReportExpensesParams) (float64, error)
@@ -77,6 +80,7 @@ type Querier interface {
 	ListInventory(ctx context.Context) ([]ListInventoryRow, error)
 	ListInventoryCountAudits(ctx context.Context) ([]ListInventoryCountAuditsRow, error)
 	ListPayrollPayouts(ctx context.Context) ([]ListPayrollPayoutsRow, error)
+	ListPurchaseOrderItems(ctx context.Context) ([]ListPurchaseOrderItemsRow, error)
 	ListPurchaseOrders(ctx context.Context) ([]ListPurchaseOrdersRow, error)
 	ListRecentExpenses(ctx context.Context) ([]ListRecentExpensesRow, error)
 	ListRecentSales(ctx context.Context) ([]ListRecentSalesRow, error)
@@ -106,6 +110,7 @@ type Querier interface {
 	UpdateDeliveryStatus(ctx context.Context, arg UpdateDeliveryStatusParams) (int64, error)
 	UpdateInventoryForSale(ctx context.Context, arg UpdateInventoryForSaleParams) error
 	UpdateProductPrices(ctx context.Context, arg UpdateProductPricesParams) error
+	UpdatePurchaseOrderItemReceipt(ctx context.Context, arg UpdatePurchaseOrderItemReceiptParams) (int64, error)
 	UpdateSupplier(ctx context.Context, arg UpdateSupplierParams) (int64, error)
 	UpdateUserActive(ctx context.Context, arg UpdateUserActiveParams) error
 	UpdateUserRole(ctx context.Context, arg UpdateUserRoleParams) error

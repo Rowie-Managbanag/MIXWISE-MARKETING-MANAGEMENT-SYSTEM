@@ -196,29 +196,78 @@ RETURNING id;
 -- name: CreatePurchaseOrder :one
 INSERT INTO purchase_orders (
     supplier_id,
-    receipt_reference,
     status,
     total_cost,
-    discrepancy,
-    received_at,
     created_by
 )
 VALUES (
     sqlc.arg(supplier_id)::bigint,
-    sqlc.arg(receipt_reference)::text,
-    'completed',
-    sqlc.arg(total_cost)::double precision::numeric,
-    sqlc.arg(discrepancy)::text,
-    NOW(),
+    'pending',
+    0,
     sqlc.arg(created_by)::bigint
 )
 RETURNING id;
+
+-- name: GetPurchaseOrderForUpdate :one
+SELECT id, COALESCE(supplier_id, 0)::bigint AS supplier_id, status
+FROM purchase_orders
+WHERE id = sqlc.arg(id)::bigint
+FOR UPDATE;
+
+-- name: CompletePurchaseOrder :execrows
+UPDATE purchase_orders
+SET receipt_reference = sqlc.arg(receipt_reference)::text,
+    status = 'completed',
+    total_cost = sqlc.arg(total_cost)::double precision::numeric,
+    discrepancy = sqlc.arg(discrepancy)::text,
+    supplier_receipt_date = sqlc.arg(receipt_date)::text::date,
+    received_at = NOW()
+WHERE id = sqlc.arg(id)::bigint
+  AND status = 'pending';
 
 -- name: LockPurchaseReceiptReference :exec
 SELECT pg_advisory_xact_lock(
     hashtext('mixwise.purchase_receipt'),
     hashtext(lower(btrim(sqlc.arg(receipt_reference)::text)))
 );
+
+-- name: ListPurchaseOrderItems :many
+SELECT
+    poi.id,
+    poi.purchase_order_id,
+    poi.product_id,
+    p.name AS product,
+    poi.ordered_quantity,
+    poi.receipt_quantity,
+    poi.received_quantity,
+    poi.damaged_quantity,
+    poi.unit_cost::double precision AS unit_cost
+FROM purchase_order_items poi
+JOIN products p ON p.id = poi.product_id
+ORDER BY poi.id;
+
+-- name: GetPurchaseOrderItemsByID :many
+SELECT
+    id,
+    purchase_order_id,
+    product_id,
+    ordered_quantity,
+    receipt_quantity,
+    received_quantity,
+    damaged_quantity,
+    unit_cost::double precision AS unit_cost
+FROM purchase_order_items
+WHERE purchase_order_id = sqlc.arg(purchase_order_id)::bigint
+ORDER BY id;
+
+-- name: UpdatePurchaseOrderItemReceipt :execrows
+UPDATE purchase_order_items
+SET receipt_quantity = sqlc.arg(receipt_quantity)::bigint::integer,
+    received_quantity = sqlc.arg(received_quantity)::bigint::integer,
+    damaged_quantity = sqlc.arg(damaged_quantity)::bigint::integer,
+    unit_cost = sqlc.arg(unit_cost)::double precision::numeric
+WHERE id = sqlc.arg(id)::bigint
+  AND purchase_order_id = sqlc.arg(purchase_order_id)::bigint;
 
 -- name: PurchaseReceiptReferenceExists :one
 SELECT EXISTS (
@@ -233,6 +282,7 @@ INSERT INTO purchase_order_items (
     purchase_order_id,
     product_id,
     ordered_quantity,
+    receipt_quantity,
     received_quantity,
     damaged_quantity,
     unit_cost
@@ -241,6 +291,7 @@ VALUES (
     sqlc.arg(purchase_order_id)::bigint,
     sqlc.arg(product_id)::bigint,
     sqlc.arg(ordered_quantity)::bigint::integer,
+    0,
     sqlc.arg(received_quantity)::bigint::integer,
     sqlc.arg(damaged_quantity)::bigint::integer,
     sqlc.arg(unit_cost)::double precision::numeric

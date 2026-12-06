@@ -168,11 +168,11 @@ FROM purchase_orders
 WHERE status = 'completed'
   AND (
       $1::text = ''
-      OR COALESCE(received_at, created_at) >= $1::date
+      OR COALESCE(supplier_receipt_date, received_at::date, created_at::date) >= $1::date
   )
   AND (
       $2::text = ''
-      OR COALESCE(received_at, created_at) < $2::date + INTERVAL '1 day'
+      OR COALESCE(supplier_receipt_date, received_at::date, created_at::date) < $2::date + 1
   )
   AND ($3::text = 'all' OR $3::text = 'warehouse')
 `

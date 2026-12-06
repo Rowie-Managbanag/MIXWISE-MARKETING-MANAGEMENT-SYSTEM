@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -123,11 +124,37 @@ func TestCalculateEstimatedProfitIncludesOperatingCosts(t *testing.T) {
 	}
 }
 
+func TestValidatePurchaseOrderRequiresPositiveQuantities(t *testing.T) {
+	tests := []struct {
+		name  string
+		items []purchaseOrderItemInput
+		want  bool
+	}{
+		{name: "valid multi-item order", items: []purchaseOrderItemInput{
+			{ProductID: 1, OrderedQuantity: 10, UnitCost: 25},
+			{ProductID: 2, OrderedQuantity: 3, UnitCost: 0},
+		}, want: true},
+		{name: "zero ordered quantity", items: []purchaseOrderItemInput{
+			{ProductID: 1, OrderedQuantity: 0, UnitCost: 25},
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			err := validatePurchaseOrder(1, test.items)
+			if (err == nil) != test.want {
+				t.Fatalf("validatePurchaseOrder() error = %v, success wanted %t", err, test.want)
+			}
+		})
+	}
+}
+
 func TestValidatePurchaseStockInRecordsDiscrepanciesAndFullCost(t *testing.T) {
+	orderedQuantity := 12
 	receiptQuantity := 10
 	items := []purchaseStockInItem{
 		{
 			ProductID:       4,
+			OrderedQuantity: &orderedQuantity,
 			ReceiptQuantity: &receiptQuantity,
 			CountedQuantity: 9,
 			DamagedQuantity: 2,
@@ -149,6 +176,10 @@ func TestValidatePurchaseStockInRecordsDiscrepanciesAndFullCost(t *testing.T) {
 	}
 	if discrepancy == "" {
 		t.Fatal("expected receipt/count mismatch to be recorded")
+	}
+	if !strings.Contains(discrepancy, "ordered quantity 12, supplier receipt quantity 10") ||
+		!strings.Contains(discrepancy, "supplier receipt quantity 10, counted quantity 9") {
+		t.Fatalf("discrepancy = %q, want both order/receipt and receipt/count differences", discrepancy)
 	}
 }
 
