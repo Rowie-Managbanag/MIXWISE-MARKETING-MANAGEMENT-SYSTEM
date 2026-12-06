@@ -857,35 +857,30 @@ func (s *Server) requestTransfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
+	queries := dbgen.New(tx)
 
-	var transferID int64
-	err = tx.QueryRow(r.Context(), `
-		INSERT INTO stock_transfers(source_location,destination_location,status,requested_by)
-		VALUES('warehouse','store','requested',$1)
-		RETURNING id
-	`, claims.UserID).Scan(&transferID)
+	transferID, err := queries.CreateStockTransfer(r.Context(), claims.UserID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not create transfer request"})
 		return
 	}
 	for _, item := range input.Items {
-		tag, err := tx.Exec(r.Context(), `
-			INSERT INTO stock_transfer_items(transfer_id,product_id,quantity)
-			SELECT $1,id,$3 FROM products WHERE id=$2 AND active=true
-		`, transferID, item.ProductID, item.Quantity)
+		_, err := queries.AddStockTransferItem(r.Context(), dbgen.AddStockTransferItemParams{
+			TransferID: transferID, ProductID: item.ProductID, Quantity: int64(item.Quantity),
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "transfer product not found or inactive"})
+			return
+		}
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not add transfer item"})
 			return
 		}
-		if tag.RowsAffected() == 0 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "transfer product not found or inactive"})
-			return
-		}
 	}
-	if _, err = tx.Exec(r.Context(), `
-		INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details)
-		VALUES($1,'requested','stock_transfer',$2,'stock transfer requested')
-	`, claims.UserID, transferID); err != nil {
+	if err = queries.CreateAuditLog(r.Context(), dbgen.CreateAuditLogParams{
+		ActorID: claims.UserID, Action: "requested", EntityType: "stock_transfer",
+		EntityID: transferID, Details: "stock transfer requested",
+	}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record transfer audit"})
 		return
 	}
@@ -905,10 +900,9 @@ func transferIDFromRequest(w http.ResponseWriter, r *http.Request) (int64, bool)
 	return id, true
 }
 
-func transferStatus(tx pgx.Tx, r *http.Request, id int64) (string, bool, error) {
-	var status string
-	err := tx.QueryRow(r.Context(), `SELECT status FROM stock_transfers WHERE id=$1 FOR UPDATE`, id).Scan(&status)
-	if err == pgx.ErrNoRows {
+func transferStatus(queries dbgen.Querier, ctx context.Context, id int64) (string, bool, error) {
+	status, err := queries.GetStockTransferStatusForUpdate(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, nil
 	}
 	if err != nil {
@@ -917,22 +911,14 @@ func transferStatus(tx pgx.Tx, r *http.Request, id int64) (string, bool, error) 
 	return status, true, nil
 }
 
-func loadTransferItems(tx pgx.Tx, r *http.Request, id int64) ([]transferRequestItem, error) {
-	rows, err := tx.Query(r.Context(), `SELECT product_id,quantity FROM stock_transfer_items WHERE transfer_id=$1 ORDER BY id`, id)
+func loadTransferItems(queries dbgen.Querier, ctx context.Context, id int64) ([]transferRequestItem, error) {
+	rows, err := queries.LoadStockTransferItems(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	items := make([]transferRequestItem, 0)
-	for rows.Next() {
-		var item transferRequestItem
-		if err := rows.Scan(&item.ProductID, &item.Quantity); err != nil {
-			return nil, err
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	items := make([]transferRequestItem, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, transferRequestItem{ProductID: row.ProductID, Quantity: int(row.Quantity)})
 	}
 	return items, nil
 }
@@ -961,7 +947,8 @@ func (s *Server) releaseTransfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	status, exists, err := transferStatus(tx, r, id)
+	queries := dbgen.New(tx)
+	status, exists, err := transferStatus(queries, r.Context(), id)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load transfer"})
 		return
@@ -974,20 +961,17 @@ func (s *Server) releaseTransfer(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "only requested transfers can be released"})
 		return
 	}
-	items, err := loadTransferItems(tx, r, id)
+	items, err := loadTransferItems(queries, r.Context(), id)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load transfer items"})
 		return
 	}
 	reference := fmt.Sprintf("transfer:%d", id)
 	for _, item := range items {
-		var remaining int
-		err = tx.QueryRow(r.Context(), `
-			UPDATE inventory SET quantity=quantity-$1
-			WHERE location='warehouse' AND product_id=$2 AND quantity >= $1
-			RETURNING quantity
-		`, item.Quantity, item.ProductID).Scan(&remaining)
-		if err == pgx.ErrNoRows {
+		_, err = queries.ReleaseWarehouseInventory(r.Context(), dbgen.ReleaseWarehouseInventoryParams{
+			Quantity: int64(item.Quantity), ProductID: item.ProductID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "insufficient warehouse stock for transfer"})
 			return
 		}
@@ -995,22 +979,21 @@ func (s *Server) releaseTransfer(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update warehouse inventory"})
 			return
 		}
-		if err = s.recordStockTransaction(r, dbgen.New(tx), "warehouse", item.ProductID, "transfer_out", -item.Quantity, reference, nil); err != nil {
+		if err = s.recordStockTransaction(r, queries, "warehouse", item.ProductID, "transfer_out", -item.Quantity, reference, nil); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record warehouse movement"})
 			return
 		}
 	}
-	if _, err = tx.Exec(r.Context(), `
-		UPDATE stock_transfers SET status='released',released_by=$1,released_at=NOW()
-		WHERE id=$2 AND status='requested'
-	`, claims.UserID, id); err != nil {
+	if err = queries.MarkStockTransferReleased(r.Context(), dbgen.MarkStockTransferReleasedParams{
+		ActorID: claims.UserID, ID: id,
+	}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not release transfer"})
 		return
 	}
-	if _, err = tx.Exec(r.Context(), `
-		INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details)
-		VALUES($1,'released','stock_transfer',$2,'warehouse stock released')
-	`, claims.UserID, id); err != nil {
+	if err = queries.CreateAuditLog(r.Context(), dbgen.CreateAuditLogParams{
+		ActorID: claims.UserID, Action: "released", EntityType: "stock_transfer",
+		EntityID: id, Details: "warehouse stock released",
+	}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record transfer audit"})
 		return
 	}
@@ -1045,7 +1028,8 @@ func (s *Server) receiveTransfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	status, exists, err := transferStatus(tx, r, id)
+	queries := dbgen.New(tx)
+	status, exists, err := transferStatus(queries, r.Context(), id)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load transfer"})
 		return
@@ -1058,39 +1042,35 @@ func (s *Server) receiveTransfer(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "only released transfers can be received"})
 		return
 	}
-	items, err := loadTransferItems(tx, r, id)
+	items, err := loadTransferItems(queries, r.Context(), id)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load transfer items"})
 		return
 	}
 	reference := fmt.Sprintf("transfer:%d", id)
 	for _, item := range items {
-		_, err = tx.Exec(r.Context(), `
-			INSERT INTO inventory(location,product_id,quantity,empty_bottles)
-			VALUES('store',$1,$2,0)
-			ON CONFLICT(location,product_id)
-			DO UPDATE SET quantity=inventory.quantity+EXCLUDED.quantity
-		`, item.ProductID, item.Quantity)
+		err = queries.AddStoreInventory(r.Context(), dbgen.AddStoreInventoryParams{
+			ProductID: item.ProductID, Quantity: int64(item.Quantity),
+		})
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update store inventory"})
 			return
 		}
-		if err = s.recordStockTransaction(r, dbgen.New(tx), "store", item.ProductID, "transfer_in", item.Quantity, reference, nil); err != nil {
+		if err = s.recordStockTransaction(r, queries, "store", item.ProductID, "transfer_in", item.Quantity, reference, nil); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record store movement"})
 			return
 		}
 	}
-	if _, err = tx.Exec(r.Context(), `
-		UPDATE stock_transfers SET status='completed',received_by=$1,received_at=NOW()
-		WHERE id=$2 AND status='released'
-	`, claims.UserID, id); err != nil {
+	if err = queries.MarkStockTransferReceived(r.Context(), dbgen.MarkStockTransferReceivedParams{
+		ActorID: claims.UserID, ID: id,
+	}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not complete transfer"})
 		return
 	}
-	if _, err = tx.Exec(r.Context(), `
-		INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details)
-		VALUES($1,'received','stock_transfer',$2,'store receipt confirmed')
-	`, claims.UserID, id); err != nil {
+	if err = queries.CreateAuditLog(r.Context(), dbgen.CreateAuditLogParams{
+		ActorID: claims.UserID, Action: "received", EntityType: "stock_transfer",
+		EntityID: id, Details: "store receipt confirmed",
+	}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record transfer audit"})
 		return
 	}
@@ -1132,7 +1112,8 @@ func (s *Server) rejectTransfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	status, exists, err := transferStatus(tx, r, id)
+	queries := dbgen.New(tx)
+	status, exists, err := transferStatus(queries, r.Context(), id)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load transfer"})
 		return
@@ -1145,17 +1126,16 @@ func (s *Server) rejectTransfer(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "only requested transfers can be rejected"})
 		return
 	}
-	if _, err = tx.Exec(r.Context(), `
-		UPDATE stock_transfers SET status='rejected',rejected_by=$1,rejected_at=NOW(),rejection_reason=$2
-		WHERE id=$3 AND status='requested'
-	`, claims.UserID, input.Reason, id); err != nil {
+	if err = queries.RejectStockTransfer(r.Context(), dbgen.RejectStockTransferParams{
+		ActorID: claims.UserID, Reason: input.Reason, ID: id,
+	}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not reject transfer"})
 		return
 	}
-	if _, err = tx.Exec(r.Context(), `
-		INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details)
-		VALUES($1,'rejected','stock_transfer',$2,$3)
-	`, claims.UserID, id, input.Reason); err != nil {
+	if err = queries.CreateAuditLog(r.Context(), dbgen.CreateAuditLogParams{
+		ActorID: claims.UserID, Action: "rejected", EntityType: "stock_transfer",
+		EntityID: id, Details: input.Reason,
+	}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record transfer audit"})
 		return
 	}

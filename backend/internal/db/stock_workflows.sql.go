@@ -11,6 +11,72 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addStockTransferItem = `-- name: AddStockTransferItem :one
+INSERT INTO stock_transfer_items (transfer_id, product_id, quantity)
+SELECT $1::bigint, id, $2::bigint::integer
+FROM products
+WHERE id = $3::bigint
+  AND active = true
+RETURNING id
+`
+
+type AddStockTransferItemParams struct {
+	TransferID int64 `json:"transfer_id"`
+	Quantity   int64 `json:"quantity"`
+	ProductID  int64 `json:"product_id"`
+}
+
+func (q *Queries) AddStockTransferItem(ctx context.Context, arg AddStockTransferItemParams) (int64, error) {
+	row := q.db.QueryRow(ctx, addStockTransferItem, arg.TransferID, arg.Quantity, arg.ProductID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const addStoreInventory = `-- name: AddStoreInventory :exec
+INSERT INTO inventory (location, product_id, quantity, empty_bottles)
+VALUES ('store', $1::bigint, $2::bigint::integer, 0)
+ON CONFLICT (location, product_id)
+DO UPDATE SET quantity = inventory.quantity + EXCLUDED.quantity
+`
+
+type AddStoreInventoryParams struct {
+	ProductID int64 `json:"product_id"`
+	Quantity  int64 `json:"quantity"`
+}
+
+func (q *Queries) AddStoreInventory(ctx context.Context, arg AddStoreInventoryParams) error {
+	_, err := q.db.Exec(ctx, addStoreInventory, arg.ProductID, arg.Quantity)
+	return err
+}
+
+const createStockTransfer = `-- name: CreateStockTransfer :one
+INSERT INTO stock_transfers (source_location, destination_location, status, requested_by)
+VALUES ('warehouse', 'store', 'requested', $1::bigint)
+RETURNING id
+`
+
+func (q *Queries) CreateStockTransfer(ctx context.Context, requestedBy int64) (int64, error) {
+	row := q.db.QueryRow(ctx, createStockTransfer, requestedBy)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const getStockTransferStatusForUpdate = `-- name: GetStockTransferStatusForUpdate :one
+SELECT status
+FROM stock_transfers
+WHERE id = $1::bigint
+FOR UPDATE
+`
+
+func (q *Queries) GetStockTransferStatusForUpdate(ctx context.Context, id int64) (string, error) {
+	row := q.db.QueryRow(ctx, getStockTransferStatusForUpdate, id)
+	var status string
+	err := row.Scan(&status)
+	return status, err
+}
+
 const listBottleReturns = `-- name: ListBottleReturns :many
 SELECT
     br.id,
@@ -149,4 +215,113 @@ func (q *Queries) ListStockTransferItems(ctx context.Context) ([]ListStockTransf
 		return nil, err
 	}
 	return items, nil
+}
+
+const loadStockTransferItems = `-- name: LoadStockTransferItems :many
+SELECT product_id, quantity
+FROM stock_transfer_items
+WHERE transfer_id = $1::bigint
+ORDER BY id
+`
+
+type LoadStockTransferItemsRow struct {
+	ProductID int64 `json:"product_id"`
+	Quantity  int32 `json:"quantity"`
+}
+
+func (q *Queries) LoadStockTransferItems(ctx context.Context, transferID int64) ([]LoadStockTransferItemsRow, error) {
+	rows, err := q.db.Query(ctx, loadStockTransferItems, transferID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LoadStockTransferItemsRow
+	for rows.Next() {
+		var i LoadStockTransferItemsRow
+		if err := rows.Scan(&i.ProductID, &i.Quantity); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markStockTransferReceived = `-- name: MarkStockTransferReceived :exec
+UPDATE stock_transfers
+SET status = 'completed', received_by = $1::bigint, received_at = NOW()
+WHERE id = $2::bigint
+  AND status = 'released'
+`
+
+type MarkStockTransferReceivedParams struct {
+	ActorID int64 `json:"actor_id"`
+	ID      int64 `json:"id"`
+}
+
+func (q *Queries) MarkStockTransferReceived(ctx context.Context, arg MarkStockTransferReceivedParams) error {
+	_, err := q.db.Exec(ctx, markStockTransferReceived, arg.ActorID, arg.ID)
+	return err
+}
+
+const markStockTransferReleased = `-- name: MarkStockTransferReleased :exec
+UPDATE stock_transfers
+SET status = 'released', released_by = $1::bigint, released_at = NOW()
+WHERE id = $2::bigint
+  AND status = 'requested'
+`
+
+type MarkStockTransferReleasedParams struct {
+	ActorID int64 `json:"actor_id"`
+	ID      int64 `json:"id"`
+}
+
+func (q *Queries) MarkStockTransferReleased(ctx context.Context, arg MarkStockTransferReleasedParams) error {
+	_, err := q.db.Exec(ctx, markStockTransferReleased, arg.ActorID, arg.ID)
+	return err
+}
+
+const rejectStockTransfer = `-- name: RejectStockTransfer :exec
+UPDATE stock_transfers
+SET
+    status = 'rejected',
+    rejected_by = $1::bigint,
+    rejected_at = NOW(),
+    rejection_reason = $2::text
+WHERE id = $3::bigint
+  AND status = 'requested'
+`
+
+type RejectStockTransferParams struct {
+	ActorID int64  `json:"actor_id"`
+	Reason  string `json:"reason"`
+	ID      int64  `json:"id"`
+}
+
+func (q *Queries) RejectStockTransfer(ctx context.Context, arg RejectStockTransferParams) error {
+	_, err := q.db.Exec(ctx, rejectStockTransfer, arg.ActorID, arg.Reason, arg.ID)
+	return err
+}
+
+const releaseWarehouseInventory = `-- name: ReleaseWarehouseInventory :one
+UPDATE inventory
+SET quantity = quantity - $1::bigint::integer
+WHERE location = 'warehouse'
+  AND product_id = $2::bigint
+  AND quantity >= $1::bigint::integer
+RETURNING quantity
+`
+
+type ReleaseWarehouseInventoryParams struct {
+	Quantity  int64 `json:"quantity"`
+	ProductID int64 `json:"product_id"`
+}
+
+func (q *Queries) ReleaseWarehouseInventory(ctx context.Context, arg ReleaseWarehouseInventoryParams) (int32, error) {
+	row := q.db.QueryRow(ctx, releaseWarehouseInventory, arg.Quantity, arg.ProductID)
+	var quantity int32
+	err := row.Scan(&quantity)
+	return quantity, err
 }

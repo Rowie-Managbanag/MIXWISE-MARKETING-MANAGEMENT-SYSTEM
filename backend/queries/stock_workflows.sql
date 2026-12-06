@@ -25,6 +25,67 @@ JOIN stock_transfer_items i ON i.transfer_id = t.id
 JOIN products p ON p.id = i.product_id
 ORDER BY t.requested_at DESC, t.id DESC, i.id;
 
+-- name: CreateStockTransfer :one
+INSERT INTO stock_transfers (source_location, destination_location, status, requested_by)
+VALUES ('warehouse', 'store', 'requested', sqlc.arg(requested_by)::bigint)
+RETURNING id;
+
+-- name: AddStockTransferItem :one
+INSERT INTO stock_transfer_items (transfer_id, product_id, quantity)
+SELECT sqlc.arg(transfer_id)::bigint, id, sqlc.arg(quantity)::bigint::integer
+FROM products
+WHERE id = sqlc.arg(product_id)::bigint
+  AND active = true
+RETURNING id;
+
+-- name: GetStockTransferStatusForUpdate :one
+SELECT status
+FROM stock_transfers
+WHERE id = sqlc.arg(id)::bigint
+FOR UPDATE;
+
+-- name: LoadStockTransferItems :many
+SELECT product_id, quantity
+FROM stock_transfer_items
+WHERE transfer_id = sqlc.arg(transfer_id)::bigint
+ORDER BY id;
+
+-- name: ReleaseWarehouseInventory :one
+UPDATE inventory
+SET quantity = quantity - sqlc.arg(quantity)::bigint::integer
+WHERE location = 'warehouse'
+  AND product_id = sqlc.arg(product_id)::bigint
+  AND quantity >= sqlc.arg(quantity)::bigint::integer
+RETURNING quantity;
+
+-- name: MarkStockTransferReleased :exec
+UPDATE stock_transfers
+SET status = 'released', released_by = sqlc.arg(actor_id)::bigint, released_at = NOW()
+WHERE id = sqlc.arg(id)::bigint
+  AND status = 'requested';
+
+-- name: AddStoreInventory :exec
+INSERT INTO inventory (location, product_id, quantity, empty_bottles)
+VALUES ('store', sqlc.arg(product_id)::bigint, sqlc.arg(quantity)::bigint::integer, 0)
+ON CONFLICT (location, product_id)
+DO UPDATE SET quantity = inventory.quantity + EXCLUDED.quantity;
+
+-- name: MarkStockTransferReceived :exec
+UPDATE stock_transfers
+SET status = 'completed', received_by = sqlc.arg(actor_id)::bigint, received_at = NOW()
+WHERE id = sqlc.arg(id)::bigint
+  AND status = 'released';
+
+-- name: RejectStockTransfer :exec
+UPDATE stock_transfers
+SET
+    status = 'rejected',
+    rejected_by = sqlc.arg(actor_id)::bigint,
+    rejected_at = NOW(),
+    rejection_reason = sqlc.arg(reason)::text
+WHERE id = sqlc.arg(id)::bigint
+  AND status = 'requested';
+
 -- name: ListBottleReturns :many
 SELECT
     br.id,
