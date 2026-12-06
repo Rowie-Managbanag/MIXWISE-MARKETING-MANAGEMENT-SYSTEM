@@ -15,6 +15,8 @@ type Querier interface {
 	GetMonthSales(ctx context.Context) (float64, error)
 	GetTodaySales(ctx context.Context) (float64, error)
 	ListActiveProducts(ctx context.Context) ([]ListActiveProductsRow, error)
+	ListInventory(ctx context.Context) ([]ListInventoryRow, error)
+	ListRecentSales(ctx context.Context) ([]ListRecentSalesRow, error)
 	UpdateProductPrices(ctx context.Context, arg UpdateProductPricesParams) error
 }
 

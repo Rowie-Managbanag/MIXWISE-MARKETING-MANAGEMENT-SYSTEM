@@ -600,40 +600,36 @@ func (s *Server) inventory(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 405, map[string]string{"error": "method not allowed"})
 		return
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT i.location,p.name,i.quantity,i.empty_bottles,p.reorder_level FROM inventory i JOIN products p ON p.id=i.product_id ORDER BY i.location,p.name`)
+	rows, err := s.queries.ListInventory(r.Context())
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
-	defer rows.Close()
-	items := []map[string]any{}
-	for rows.Next() {
-		var location, name string
-		var quantity, empty, reorder int
-		if err := rows.Scan(&location, &name, &quantity, &empty, &reorder); err == nil {
-			items = append(items, map[string]any{"location": location, "product": name, "quantity": quantity, "empty_bottles": empty, "reorder_level": reorder})
-		}
+	items := make([]map[string]any, 0, len(rows))
+	for _, item := range rows {
+		items = append(items, map[string]any{
+			"location": item.Location, "product": item.Name, "quantity": item.Quantity,
+			"empty_bottles": item.EmptyBottles, "reorder_level": item.ReorderLevel,
+		})
 	}
 	writeJSON(w, 200, items)
 }
 
 func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		rows, err := s.db.Query(r.Context(), `SELECT id,sale_type,location,subtotal,discount,bottle_deposit,total,status,created_at FROM sales ORDER BY created_at DESC LIMIT 100`)
+		rows, err := s.queries.ListRecentSales(r.Context())
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		defer rows.Close()
-		items := []map[string]any{}
-		for rows.Next() {
-			var id int64
-			var saleType, location, status string
-			var subtotal, discount, deposit, total float64
-			var created time.Time
-			if err := rows.Scan(&id, &saleType, &location, &subtotal, &discount, &deposit, &total, &status, &created); err == nil {
-				items = append(items, map[string]any{"id": id, "sale_type": saleType, "location": location, "subtotal": subtotal, "discount": discount, "bottle_deposit": deposit, "total": total, "status": status, "created_at": created})
-			}
+		items := make([]map[string]any, 0, len(rows))
+		for _, sale := range rows {
+			items = append(items, map[string]any{
+				"id": sale.ID, "sale_type": sale.SaleType, "location": sale.Location,
+				"subtotal": sale.Subtotal, "discount": sale.Discount,
+				"bottle_deposit": sale.BottleDeposit, "total": sale.Total,
+				"status": sale.Status, "created_at": sale.CreatedAt,
+			})
 		}
 		writeJSON(w, 200, items)
 		return
