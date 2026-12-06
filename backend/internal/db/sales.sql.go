@@ -11,6 +11,165 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const createSale = `-- name: CreateSale :one
+INSERT INTO sales (
+    sale_type,
+    location,
+    customer_id,
+    cashier_id,
+    subtotal,
+    discount,
+    bottle_deposit,
+    total,
+    status
+)
+VALUES (
+    $1,
+    $2,
+    $3::bigint,
+    $4::bigint,
+    $5::double precision::numeric,
+    $6::double precision::numeric,
+    $7::double precision::numeric,
+    $8::double precision::numeric,
+    'completed'
+)
+RETURNING id
+`
+
+type CreateSaleParams struct {
+	SaleType      string      `json:"sale_type"`
+	Location      string      `json:"location"`
+	CustomerID    pgtype.Int8 `json:"customer_id"`
+	CashierID     int64       `json:"cashier_id"`
+	Subtotal      float64     `json:"subtotal"`
+	Discount      float64     `json:"discount"`
+	BottleDeposit float64     `json:"bottle_deposit"`
+	Total         float64     `json:"total"`
+}
+
+func (q *Queries) CreateSale(ctx context.Context, arg CreateSaleParams) (int64, error) {
+	row := q.db.QueryRow(ctx, createSale,
+		arg.SaleType,
+		arg.Location,
+		arg.CustomerID,
+		arg.CashierID,
+		arg.Subtotal,
+		arg.Discount,
+		arg.BottleDeposit,
+		arg.Total,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const createSaleItem = `-- name: CreateSaleItem :exec
+INSERT INTO sale_items (
+    sale_id,
+    product_id,
+    quantity,
+    unit_price,
+    line_total,
+    returned_bottles,
+    bottle_deposit
+)
+VALUES (
+    $1::bigint,
+    $2::bigint,
+    $3::bigint::integer,
+    $4::double precision::numeric,
+    $5::double precision::numeric,
+    $6::bigint::integer,
+    $7::double precision::numeric
+)
+`
+
+type CreateSaleItemParams struct {
+	SaleID          int64   `json:"sale_id"`
+	ProductID       int64   `json:"product_id"`
+	Quantity        int64   `json:"quantity"`
+	UnitPrice       float64 `json:"unit_price"`
+	LineTotal       float64 `json:"line_total"`
+	ReturnedBottles int64   `json:"returned_bottles"`
+	BottleDeposit   float64 `json:"bottle_deposit"`
+}
+
+func (q *Queries) CreateSaleItem(ctx context.Context, arg CreateSaleItemParams) error {
+	_, err := q.db.Exec(ctx, createSaleItem,
+		arg.SaleID,
+		arg.ProductID,
+		arg.Quantity,
+		arg.UnitPrice,
+		arg.LineTotal,
+		arg.ReturnedBottles,
+		arg.BottleDeposit,
+	)
+	return err
+}
+
+const getActiveCustomerDiscount = `-- name: GetActiveCustomerDiscount :one
+SELECT suki_discount::double precision AS suki_discount
+FROM customers
+WHERE id = $1::bigint
+  AND active = true
+`
+
+func (q *Queries) GetActiveCustomerDiscount(ctx context.Context, customerID int64) (float64, error) {
+	row := q.db.QueryRow(ctx, getActiveCustomerDiscount, customerID)
+	var suki_discount float64
+	err := row.Scan(&suki_discount)
+	return suki_discount, err
+}
+
+const getStoreSaleProduct = `-- name: GetStoreSaleProduct :one
+SELECT
+    i.quantity,
+    p.retail_price::double precision AS unit_price,
+    p.bottle_deposit::double precision AS bottle_deposit
+FROM inventory i
+JOIN products p ON p.id = i.product_id
+WHERE i.location = 'store'
+  AND i.product_id = $1::bigint
+`
+
+type GetStoreSaleProductRow struct {
+	Quantity      int32   `json:"quantity"`
+	UnitPrice     float64 `json:"unit_price"`
+	BottleDeposit float64 `json:"bottle_deposit"`
+}
+
+func (q *Queries) GetStoreSaleProduct(ctx context.Context, productID int64) (GetStoreSaleProductRow, error) {
+	row := q.db.QueryRow(ctx, getStoreSaleProduct, productID)
+	var i GetStoreSaleProductRow
+	err := row.Scan(&i.Quantity, &i.UnitPrice, &i.BottleDeposit)
+	return i, err
+}
+
+const getWarehouseSaleProduct = `-- name: GetWarehouseSaleProduct :one
+SELECT
+    i.quantity,
+    p.wholesale_price::double precision AS unit_price,
+    p.bottle_deposit::double precision AS bottle_deposit
+FROM inventory i
+JOIN products p ON p.id = i.product_id
+WHERE i.location = 'warehouse'
+  AND i.product_id = $1::bigint
+`
+
+type GetWarehouseSaleProductRow struct {
+	Quantity      int32   `json:"quantity"`
+	UnitPrice     float64 `json:"unit_price"`
+	BottleDeposit float64 `json:"bottle_deposit"`
+}
+
+func (q *Queries) GetWarehouseSaleProduct(ctx context.Context, productID int64) (GetWarehouseSaleProductRow, error) {
+	row := q.db.QueryRow(ctx, getWarehouseSaleProduct, productID)
+	var i GetWarehouseSaleProductRow
+	err := row.Scan(&i.Quantity, &i.UnitPrice, &i.BottleDeposit)
+	return i, err
+}
+
 const listRecentSales = `-- name: ListRecentSales :many
 SELECT
     id,
@@ -67,4 +226,30 @@ func (q *Queries) ListRecentSales(ctx context.Context) ([]ListRecentSalesRow, er
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateInventoryForSale = `-- name: UpdateInventoryForSale :exec
+UPDATE inventory
+SET
+    quantity = $1::bigint::integer,
+    empty_bottles = empty_bottles + $2::bigint::integer
+WHERE location = $3
+  AND product_id = $4::bigint
+`
+
+type UpdateInventoryForSaleParams struct {
+	Quantity        int64  `json:"quantity"`
+	ReturnedBottles int64  `json:"returned_bottles"`
+	Location        string `json:"location"`
+	ProductID       int64  `json:"product_id"`
+}
+
+func (q *Queries) UpdateInventoryForSale(ctx context.Context, arg UpdateInventoryForSaleParams) error {
+	_, err := q.db.Exec(ctx, updateInventoryForSale,
+		arg.Quantity,
+		arg.ReturnedBottles,
+		arg.Location,
+		arg.ProductID,
+	)
+	return err
 }

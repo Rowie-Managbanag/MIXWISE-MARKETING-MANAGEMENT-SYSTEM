@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -686,6 +687,7 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer tx.Rollback(r.Context())
+		queries := dbgen.New(tx)
 		var subtotal, discount, bottleDeposit float64
 		type saleItem struct {
 			id       int64
@@ -699,11 +701,19 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 			var stock, available int
 			var price, deposit float64
 			if input.Location == "store" {
-				err = tx.QueryRow(r.Context(), `SELECT i.quantity,p.retail_price,p.bottle_deposit FROM inventory i JOIN products p ON p.id=i.product_id WHERE i.location='store' AND i.product_id=$1`, item.ProductID).Scan(&stock, &price, &deposit)
+				product, queryErr := queries.GetStoreSaleProduct(r.Context(), item.ProductID)
+				err = queryErr
+				stock, price, deposit = int(product.Quantity), product.UnitPrice, product.BottleDeposit
 			} else {
-				err = tx.QueryRow(r.Context(), `SELECT i.quantity,p.wholesale_price,p.bottle_deposit FROM inventory i JOIN products p ON p.id=i.product_id WHERE i.location='warehouse' AND i.product_id=$1`, item.ProductID).Scan(&stock, &price, &deposit)
+				product, queryErr := queries.GetWarehouseSaleProduct(r.Context(), item.ProductID)
+				err = queryErr
+				stock, price, deposit = int(product.Quantity), product.UnitPrice, product.BottleDeposit
 			}
 			if err != nil {
+				if !errors.Is(err, pgx.ErrNoRows) {
+					writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load product stock"})
+					return
+				}
 				writeJSON(w, 400, map[string]string{"error": "product or stock location not found"})
 				return
 			}
@@ -718,33 +728,50 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 			line := price * float64(item.Quantity)
 			subtotal += line
 			if input.SaleType == "wholesale" && input.CustomerID != nil {
-				var sukiDiscount float64
-				if err := tx.QueryRow(r.Context(), `SELECT suki_discount FROM customers WHERE id=$1 AND active=true`, *input.CustomerID).Scan(&sukiDiscount); err == nil {
+				sukiDiscount, err := queries.GetActiveCustomerDiscount(r.Context(), *input.CustomerID)
+				if err == nil {
 					discount += line * sukiDiscount / 100
+				} else if !errors.Is(err, pgx.ErrNoRows) {
+					writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load customer discount"})
+					return
 				}
 			}
 			bottleDeposit += deposit * float64(item.Quantity-item.ReturnedBottles)
 			available = stock - item.Quantity
-			if _, err = tx.Exec(r.Context(), `UPDATE inventory SET quantity=$1,empty_bottles=empty_bottles+$2 WHERE location=$3 AND product_id=$4`, available, item.ReturnedBottles, input.Location, item.ProductID); err != nil {
+			if err = queries.UpdateInventoryForSale(r.Context(), dbgen.UpdateInventoryForSaleParams{
+				Quantity: int64(available), ReturnedBottles: int64(item.ReturnedBottles),
+				Location: input.Location, ProductID: item.ProductID,
+			}); err != nil {
 				writeJSON(w, 500, map[string]string{"error": err.Error()})
 				return
 			}
 			items = append(items, saleItem{id: item.ProductID, quantity: item.Quantity, price: price, deposit: deposit, returned: item.ReturnedBottles})
 		}
 		total := subtotal - discount + bottleDeposit
-		var saleID int64
-		err = tx.QueryRow(r.Context(), `INSERT INTO sales(sale_type,location,customer_id,cashier_id,subtotal,discount,bottle_deposit,total,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'completed') RETURNING id`, input.SaleType, input.Location, input.CustomerID, claims.UserID, subtotal, discount, bottleDeposit, total).Scan(&saleID)
+		var customerID pgtype.Int8
+		if input.CustomerID != nil {
+			customerID = pgtype.Int8{Int64: *input.CustomerID, Valid: true}
+		}
+		saleID, err := queries.CreateSale(r.Context(), dbgen.CreateSaleParams{
+			SaleType: input.SaleType, Location: input.Location, CustomerID: customerID,
+			CashierID: claims.UserID, Subtotal: subtotal, Discount: discount,
+			BottleDeposit: bottleDeposit, Total: total,
+		})
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
 		for _, item := range items {
-			_, err = tx.Exec(r.Context(), `INSERT INTO sale_items(sale_id,product_id,quantity,unit_price,line_total,returned_bottles,bottle_deposit) VALUES($1,$2,$3,$4,$5,$6,$7)`, saleID, item.id, item.quantity, item.price, item.price*float64(item.quantity), item.returned, item.deposit)
+			err = queries.CreateSaleItem(r.Context(), dbgen.CreateSaleItemParams{
+				SaleID: saleID, ProductID: item.id, Quantity: int64(item.quantity),
+				UnitPrice: item.price, LineTotal: item.price * float64(item.quantity),
+				ReturnedBottles: int64(item.returned), BottleDeposit: item.deposit,
+			})
 			if err != nil {
 				writeJSON(w, 500, map[string]string{"error": err.Error()})
 				return
 			}
-			if err = s.recordStockTransaction(r, dbgen.New(tx), input.Location, item.id, "sale", -item.quantity, fmt.Sprintf("sale:%d", saleID), nil); err != nil {
+			if err = s.recordStockTransaction(r, queries, input.Location, item.id, "sale", -item.quantity, fmt.Sprintf("sale:%d", saleID), nil); err != nil {
 				writeJSON(w, 500, map[string]string{"error": err.Error()})
 				return
 			}

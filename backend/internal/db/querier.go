@@ -19,12 +19,15 @@ type Querier interface {
 	CreatePurchaseDamageRecord(ctx context.Context, arg CreatePurchaseDamageRecordParams) error
 	CreatePurchaseOrder(ctx context.Context, arg CreatePurchaseOrderParams) (int64, error)
 	CreatePurchaseOrderItem(ctx context.Context, arg CreatePurchaseOrderItemParams) error
+	CreateSale(ctx context.Context, arg CreateSaleParams) (int64, error)
+	CreateSaleItem(ctx context.Context, arg CreateSaleItemParams) error
 	CreateShiftRecord(ctx context.Context, arg CreateShiftRecordParams) (int64, error)
 	CreateStockTransaction(ctx context.Context, arg CreateStockTransactionParams) error
 	CreateSupplier(ctx context.Context, arg CreateSupplierParams) (int64, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (int64, error)
 	EnsureOwner(ctx context.Context, passwordHash string) error
 	GetActiveAdvanceBalance(ctx context.Context) (float64, error)
+	GetActiveCustomerDiscount(ctx context.Context, customerID int64) (float64, error)
 	GetActiveUser(ctx context.Context, id int64) (GetActiveUserRow, error)
 	GetInventoryUnits(ctx context.Context) (float64, error)
 	GetMonthSales(ctx context.Context) (float64, error)
@@ -32,10 +35,12 @@ type Querier interface {
 	GetReportProductMovement(ctx context.Context, arg GetReportProductMovementParams) ([]GetReportProductMovementRow, error)
 	GetReportPurchaseCost(ctx context.Context, arg GetReportPurchaseCostParams) (float64, error)
 	GetReportSales(ctx context.Context, arg GetReportSalesParams) (float64, error)
+	GetStoreSaleProduct(ctx context.Context, productID int64) (GetStoreSaleProductRow, error)
 	GetTodayLocationExpenses(ctx context.Context, location string) (float64, error)
 	GetTodayLocationSales(ctx context.Context, location string) (float64, error)
 	GetTodaySales(ctx context.Context) (float64, error)
 	GetUserForLogin(ctx context.Context, username string) (GetUserForLoginRow, error)
+	GetWarehouseSaleProduct(ctx context.Context, productID int64) (GetWarehouseSaleProductRow, error)
 	ListActiveCustomers(ctx context.Context) ([]ListActiveCustomersRow, error)
 	ListActiveProducts(ctx context.Context) ([]ListActiveProductsRow, error)
 	ListBottleReturns(ctx context.Context) ([]ListBottleReturnsRow, error)
@@ -53,6 +58,7 @@ type Querier interface {
 	ListSuppliers(ctx context.Context) ([]ListSuppliersRow, error)
 	ListUsers(ctx context.Context) ([]ListUsersRow, error)
 	RecordAttendance(ctx context.Context, employeeID int64) error
+	UpdateInventoryForSale(ctx context.Context, arg UpdateInventoryForSaleParams) error
 	UpdateProductPrices(ctx context.Context, arg UpdateProductPricesParams) error
 	UpdateUserActive(ctx context.Context, arg UpdateUserActiveParams) error
 	UpdateUserRole(ctx context.Context, arg UpdateUserRoleParams) error
