@@ -86,6 +86,7 @@ type Querier interface {
 	ListRecentExpenses(ctx context.Context) ([]ListRecentExpensesRow, error)
 	ListRecentSales(ctx context.Context) ([]ListRecentSalesRow, error)
 	ListRecentShifts(ctx context.Context) ([]ListRecentShiftsRow, error)
+	ListRecentStockTransactions(ctx context.Context) ([]ListRecentStockTransactionsRow, error)
 	ListStockTransferItems(ctx context.Context) ([]ListStockTransferItemsRow, error)
 	ListSupplierProductPrices(ctx context.Context) ([]ListSupplierProductPricesRow, error)
 	ListSuppliers(ctx context.Context) ([]ListSuppliersRow, error)

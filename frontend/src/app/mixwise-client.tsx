@@ -154,6 +154,7 @@ type OperationTab =
   | "customers"
   | "suppliers"
   | "supplier-prices"
+  | "stock-ledger"
   | "purchases"
   | "returns"
   | "damaged"
@@ -757,7 +758,7 @@ function Operations({ user }: { user: User }) {
   const [editingCustomerId, setEditingCustomerId] = useState<number | null>(null);
   const [editingSupplierId, setEditingSupplierId] = useState<number | null>(null);
   const [message, setMessage] = useState("");
-  const endpoints: Record<OperationTab, string> = { customers: "/api/customers", suppliers: "/api/suppliers", "supplier-prices": "/api/supplier-prices", purchases: "/api/purchases", returns: "/api/bottle-returns", damaged: "/api/damaged-stock", deliveries: "/api/deliveries", shifts: "/api/shifts", expenses: "/api/expenses" };
+  const endpoints: Record<OperationTab, string> = { customers: "/api/customers", suppliers: "/api/suppliers", "supplier-prices": "/api/supplier-prices", "stock-ledger": "/api/stock-transactions", purchases: "/api/purchases", returns: "/api/bottle-returns", damaged: "/api/damaged-stock", deliveries: "/api/deliveries", shifts: "/api/shifts", expenses: "/api/expenses" };
   const load = () => {
     if (tab === "purchases") {
       api<PurchaseOrderRecord[]>(endpoints[tab]).then(setPurchaseOrders).catch(() => setPurchaseOrders([]));
@@ -912,9 +913,9 @@ function Operations({ user }: { user: User }) {
       load();
     } catch (err) { setMessage(errorMessage(err)); }
   };
-  const tabs: Array<[OperationTab, string]> = [["customers","Customers"],["suppliers","Suppliers"],["supplier-prices","Supplier prices"],["purchases","Purchasing"],["returns","Bottle refunds"],["damaged","Damaged"],["deliveries","Deliveries"],["shifts","Shift close"],["expenses","Petty cash"]];
+  const tabs: Array<[OperationTab, string]> = [["customers","Customers"],["suppliers","Suppliers"],["supplier-prices","Supplier prices"],["stock-ledger","Stock ledger"],["purchases","Purchasing"],["returns","Bottle refunds"],["damaged","Damaged"],["deliveries","Deliveries"],["shifts","Shift close"],["expenses","Petty cash"]];
   const visibleTabs = tabs.filter(([id]) =>
-    (id !== "purchases" && id !== "supplier-prices")
+    (id !== "purchases" && id !== "supplier-prices" && id !== "stock-ledger")
     || user.role === "owner"
     || (id === "purchases" && user.role === "warehouse_cashier"));
   const editCustomerSuki = (customer: OperationRecord) => {
@@ -955,7 +956,7 @@ function Operations({ user }: { user: User }) {
     || (item.receipt_quantity !== "" && item.counted_quantity !== ""
       && Number(item.receipt_quantity) !== Number(item.counted_quantity)));
   const headers: Record<OperationTab, string[]> = {
-    customers: ["Name","Phone","Suki discount","Status", ...(user.role === "owner" ? ["Actions"] : [])], suppliers: user.role === "owner" ? ["Name","Contact","Actions"] : ["Name","Contact"], "supplier-prices": ["Supplier","Product","Capital price","Updated by","Updated at","Actions"], purchases: ["Supplier","Ordered items","Receipt","Receipt date","Status","Cost","Discrepancy","Actions"],
+    customers: ["Name","Phone","Suki discount","Status", ...(user.role === "owner" ? ["Actions"] : [])], suppliers: user.role === "owner" ? ["Name","Contact","Actions"] : ["Name","Contact"], "supplier-prices": ["Supplier","Product","Capital price","Updated by","Updated at","Actions"], "stock-ledger": ["Location","Product","Movement","Quantity change","Reference","Unit cost","Recorded by","Time"], purchases: ["Supplier","Ordered items","Receipt","Receipt date","Status","Cost","Discrepancy","Actions"],
     returns: ["Location","Product","Quantity","Refund","Receipt ID"],
     damaged: ["Location","Product","Quantity","Cost"],
     deliveries: ["Sale","Customer","Destination","Driver","Status","Dispatched","Confirmed", ...(user.role === "owner" || user.role === "warehouse_cashier" ? ["Actions"] : [])],
@@ -994,6 +995,11 @@ function Operations({ user }: { user: User }) {
       d.supplier, d.product, `₱${d.unit_cost}`, d.updated_by,
       d.updated_at ? new Date(String(d.updated_at)).toLocaleString() : "—",
       <button type="button" onClick={() => editSupplierPrice(d)}>Edit price</button>,
+    ];
+    if (tab === "stock-ledger") return [
+      d.location, d.product, d.transaction_type, d.quantity, d.reference,
+      d.has_unit_cost ? `₱${d.unit_cost}` : "—", d.recorded_by,
+      d.created_at ? new Date(String(d.created_at)).toLocaleString() : "—",
     ];
     if (tab === "returns") return [d.location,d.product,d.quantity,`₱${d.refund_amount}`,d.receipt_reference];
     if (tab === "damaged") return [d.location,d.product,d.quantity,`₱${d.absorbed_cost}`];
@@ -1050,8 +1056,8 @@ function Operations({ user }: { user: User }) {
           <button type="button" className="secondary" onClick={() => setAuditingShiftId(null)}>Cancel audit</button>
         </form>
       </article>}
-      <div className="two-column" style={{ marginTop: "16px" }}>
-        <article className="panel"><h2>{tab === "customers" && editingCustomerId !== null ? "Review Suki tier" : tab === "purchases" ? receivingPurchaseId === null ? "Create purchase order" : `Receive purchase order #${receivingPurchaseId}` : "New record"}</h2><form className="grid-form" onSubmit={submit}>
+      <div className={`two-column ${tab === "stock-ledger" ? "single-column" : ""}`} style={{ marginTop: "16px" }}>
+        {tab !== "stock-ledger" && <article className="panel"><h2>{tab === "customers" && editingCustomerId !== null ? "Review Suki tier" : tab === "purchases" ? receivingPurchaseId === null ? "Create purchase order" : `Receive purchase order #${receivingPurchaseId}` : "New record"}</h2><form className="grid-form" onSubmit={submit}>
           {tab === "customers" && editingCustomerId === null && <>{input("name","Customer name")}{input("phone","Phone")}<label>Requested Suki discount %<input type="number" min="0" max="100" step="0.01" value={String(form.suki_discount ?? "")} onChange={(e) => setForm({ ...form, suki_discount: e.target.value })} /></label><p className="form-hint">{user.role === "owner" ? "Owner-created Suki discounts are approved immediately." : "Requested discounts use standard wholesale pricing until approved by the owner."}</p></>}
           {tab === "customers" && editingCustomerId !== null && <><label>Suki discount %<input required type="number" min="0" max="100" step="0.01" value={String(form.suki_discount ?? "")} onChange={(e) => setForm({ ...form, suki_discount: e.target.value })} /></label><label>Owner decision<select required value={String(form.suki_status ?? "")} onChange={(e) => setForm({ ...form, suki_status: e.target.value })}><option value="">Select decision</option><option value="approved">Approve discount</option><option value="standard">Use standard pricing</option></select></label><button type="button" className="secondary" onClick={() => { setEditingCustomerId(null); setForm({}); }}>Cancel review</button></>}
           {tab === "suppliers" && <>{input("name","Supplier name")}{input("contact","Contact")}{editingSupplierId !== null && <button type="button" className="secondary" onClick={() => { setEditingSupplierId(null); setForm({}); }}>Cancel edit</button>}</>}
@@ -1125,8 +1131,8 @@ function Operations({ user }: { user: User }) {
           </>}
           {tab === "expenses" && <>{input("location","Location","text",[["store","store"],["warehouse","warehouse"]].map(([value,label]) => ({ value,label })))}{input("purpose","Purpose")}{input("amount","Amount","number")}</>}
           <button type="submit">{tab === "customers" && editingCustomerId !== null ? "Save Suki decision" : tab === "purchases" ? receivingPurchaseId === null ? "Create purchase order" : "Complete stock-in" : "Save record"}</button>
-        </form>{message && <p className="form-message">{message}</p>}</article>
-        <article className="panel"><h2>Records</h2><DataTable headers={headers[tab]} rows={rows} /></article>
+        </form>{message && <p className="form-message">{message}</p>}</article>}
+        <article className="panel"><h2>{tab === "stock-ledger" ? "Recent stock movements" : "Records"}</h2><DataTable headers={headers[tab]} rows={rows} /></article>
       </div>
     </section>
   );

@@ -308,6 +308,7 @@ func main() {
 	register("/api/dashboard", s.cors(s.requireAuth(s.dashboard)))
 	register("/api/products", s.cors(s.requireAuth(s.products)))
 	register("/api/inventory", s.cors(s.requireAuth(s.inventory)))
+	register("/api/stock-transactions", s.cors(s.requireAuth(s.requireRole("owner", s.stockTransactions))))
 	register("/api/inventory-counts", s.cors(s.requireAuth(s.requireRole("owner", s.inventoryCounts))))
 	register("/api/sales", s.cors(s.requireAuth(s.sales)))
 	register("/api/transfers", s.cors(s.requireAuth(s.transfers)))
@@ -653,6 +654,29 @@ func (s *Server) inventory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, items)
 }
 
+func (s *Server) stockTransactions(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	rows, err := s.queries.ListRecentStockTransactions(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load stock movement ledger"})
+		return
+	}
+	items := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, map[string]any{
+			"id": row.ID, "location": row.Location, "product": row.Product,
+			"transaction_type": row.TransactionType, "quantity": row.Quantity,
+			"reference": row.Reference, "unit_cost": row.UnitCost,
+			"has_unit_cost": row.HasUnitCost, "recorded_by": row.RecordedBy,
+			"created_at": row.CreatedAt.Time.Format(time.RFC3339),
+		})
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
 func (s *Server) inventoryCounts(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		rows, err := s.queries.ListInventoryCountAudits(r.Context())
@@ -930,6 +954,12 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 			if err = s.recordStockTransaction(r, queries, input.Location, item.id, "sale", -item.quantity, fmt.Sprintf("sale:%d", saleID), nil); err != nil {
 				writeJSON(w, 500, map[string]string{"error": err.Error()})
 				return
+			}
+			if item.returned > 0 {
+				if err = s.recordStockTransaction(r, queries, input.Location, item.id, "bottle_exchange", item.returned, fmt.Sprintf("sale:%d", saleID), nil); err != nil {
+					writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record exchanged bottle movement"})
+					return
+				}
 			}
 		}
 		if err = tx.Commit(r.Context()); err != nil {
@@ -2250,6 +2280,10 @@ func (s *Server) bottleReturns(w http.ResponseWriter, r *http.Request) {
 			Location: receipt.Location, ProductID: input.ProductID, Quantity: int64(input.Quantity),
 		}); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update empty bottle inventory"})
+			return
+		}
+		if err = s.recordStockTransaction(r, queries, receipt.Location, input.ProductID, "bottle_return", input.Quantity, fmt.Sprintf("bottle_return:%d", id), nil); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record returned bottle movement"})
 			return
 		}
 		if err = queries.CreateAuditLog(r.Context(), dbgen.CreateAuditLogParams{

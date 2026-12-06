@@ -74,3 +74,21 @@ JOIN suppliers s ON s.id = spp.supplier_id
 JOIN products p ON p.id = spp.product_id
 JOIN users u ON u.id = spp.updated_by
 ORDER BY s.name, p.name;
+
+-- name: ListRecentStockTransactions :many
+SELECT
+    st.id,
+    st.location,
+    p.name AS product,
+    st.type AS transaction_type,
+    st.quantity,
+    COALESCE(st.reference, '') AS reference,
+    COALESCE(st.unit_cost, 0)::double precision AS unit_cost,
+    st.unit_cost IS NOT NULL AS has_unit_cost,
+    COALESCE(u.name, '') AS recorded_by,
+    st.created_at
+FROM stock_transactions st
+JOIN products p ON p.id = st.product_id
+LEFT JOIN users u ON u.id = st.created_by
+ORDER BY st.created_at DESC, st.id DESC
+LIMIT 250;

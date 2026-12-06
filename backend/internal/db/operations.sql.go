@@ -249,6 +249,69 @@ func (q *Queries) ListRecentShifts(ctx context.Context) ([]ListRecentShiftsRow, 
 	return items, nil
 }
 
+const listRecentStockTransactions = `-- name: ListRecentStockTransactions :many
+SELECT
+    st.id,
+    st.location,
+    p.name AS product,
+    st.type AS transaction_type,
+    st.quantity,
+    COALESCE(st.reference, '') AS reference,
+    COALESCE(st.unit_cost, 0)::double precision AS unit_cost,
+    st.unit_cost IS NOT NULL AS has_unit_cost,
+    COALESCE(u.name, '') AS recorded_by,
+    st.created_at
+FROM stock_transactions st
+JOIN products p ON p.id = st.product_id
+LEFT JOIN users u ON u.id = st.created_by
+ORDER BY st.created_at DESC, st.id DESC
+LIMIT 250
+`
+
+type ListRecentStockTransactionsRow struct {
+	ID              int64              `json:"id"`
+	Location        string             `json:"location"`
+	Product         string             `json:"product"`
+	TransactionType string             `json:"transaction_type"`
+	Quantity        int32              `json:"quantity"`
+	Reference       string             `json:"reference"`
+	UnitCost        float64            `json:"unit_cost"`
+	HasUnitCost     interface{}        `json:"has_unit_cost"`
+	RecordedBy      string             `json:"recorded_by"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) ListRecentStockTransactions(ctx context.Context) ([]ListRecentStockTransactionsRow, error) {
+	rows, err := q.db.Query(ctx, listRecentStockTransactions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRecentStockTransactionsRow
+	for rows.Next() {
+		var i ListRecentStockTransactionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Location,
+			&i.Product,
+			&i.TransactionType,
+			&i.Quantity,
+			&i.Reference,
+			&i.UnitCost,
+			&i.HasUnitCost,
+			&i.RecordedBy,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSupplierProductPrices = `-- name: ListSupplierProductPrices :many
 SELECT
     spp.supplier_id,

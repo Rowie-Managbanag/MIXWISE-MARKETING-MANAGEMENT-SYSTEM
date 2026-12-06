@@ -40,6 +40,7 @@ Get-Content .\backend\migrations\009_purchase_receipt_quantity.sql | docker comp
 Get-Content .\backend\migrations\010_purchase_order_approval.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
 Get-Content .\backend\migrations\011_owner_shift_cash_audits.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
 Get-Content .\backend\migrations\012_supplier_product_prices.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
+Get-Content .\backend\migrations\013_bottle_movement_stock_ledger.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
 ```
 
 Replace the database user and name if they differ from the defaults in `.env`.
@@ -51,6 +52,8 @@ Migration `009_purchase_receipt_quantity.sql` stores the supplier receipt date a
 Migration `010_purchase_order_approval.sql` moves existing pending purchase orders into the Owner approval state.
 Migration `011_owner_shift_cash_audits.sql` stores the Owner's independent cash recount, denomination counts, discrepancy, auditor, and audit timestamp for closed shifts.
 Migration `012_supplier_product_prices.sql` stores each supplier's capital price by product; the Owner can maintain the prices, and matching prices prefill purchase-order estimates.
+Migration `013_bottle_movement_stock_ledger.sql` backfills returned-bottle movements into the stock transaction ledger; new exchanges and receipt-verified bottle refunds are logged with the associated product and location.
+The Owner can review the latest 250 inventory movements in Operations → Stock ledger, including sale stock reductions, transfers, supplier receipts, damages, and bottle movements.
 
 Payroll displays recent attendance with time-in/out, worked hours, half-day status, and earned wages for review.
 Only the Owner creates employee profiles; the Owner and cashiers can record their attendance.
