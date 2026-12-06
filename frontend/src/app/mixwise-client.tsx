@@ -517,12 +517,13 @@ function Payroll({ user }: { user: User }) {
   );
 }
 
-function Operations() {
+function Operations({ user }: { user: User }) {
   const [tab, setTab] = useState<OperationTab>("customers");
   const [data, setData] = useState<OperationRecord[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [suppliers, setSuppliers] = useState<Array<{ id: number; name: string }>>([]);
   const [form, setForm] = useState<OperationForm>({});
+  const [editingSupplierId, setEditingSupplierId] = useState<number | null>(null);
   const [message, setMessage] = useState("");
   const endpoints: Record<OperationTab, string> = { customers: "/api/customers", suppliers: "/api/suppliers", purchases: "/api/purchases", returns: "/api/bottle-returns", damaged: "/api/damaged-stock", deliveries: "/api/deliveries", shifts: "/api/shifts", expenses: "/api/expenses" };
   const load = () => {
@@ -534,28 +535,45 @@ function Operations() {
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     let body: object = form;
+    let method = "POST";
     if (tab === "purchases") body = { supplier_id: Number(form.supplier_id), receipt_reference: form.receipt_reference, items: [{ product_id: Number(form.product_id), counted_quantity: Number(form.quantity), damaged_quantity: Number(form.damaged_quantity || 0), unit_cost: Number(form.unit_cost) }] };
+    if (tab === "suppliers" && editingSupplierId !== null) {
+      body = { id: editingSupplierId, name: form.name, contact: form.contact };
+      method = "PUT";
+    }
     if (tab === "damaged") body = { location: form.location || "warehouse", product_id: Number(form.product_id), quantity: Number(form.quantity), reason: form.reason, unit_cost: Number(form.unit_cost) };
     if (tab === "returns") body = { product_id: Number(form.product_id), quantity: Number(form.quantity), receipt_reference: form.receipt_reference };
     if (tab === "deliveries") body = { sale_id: Number(form.sale_id || 0), customer_name: form.customer_name, destination: form.destination, driver_name: form.driver_name, confirm: form.confirm === true };
     if (tab === "shifts") body = { location: form.location || "store", actual_cash: Number(form.actual_cash), inventory_mismatch: Number(form.inventory_mismatch || 0) };
     if (tab === "expenses") body = { location: form.location || "store", purpose: form.purpose, amount: Number(form.amount) };
     try {
-      await api<unknown>(endpoints[tab], { method: "POST", body: JSON.stringify(body) });
-      setMessage("Record saved.");
+      await api<unknown>(endpoints[tab], { method, body: JSON.stringify(body) });
+      setMessage(tab === "suppliers" && editingSupplierId !== null ? "Supplier updated." : "Record saved.");
       setForm({});
+      setEditingSupplierId(null);
       load();
     } catch (err) { setMessage(errorMessage(err)); }
   };
   const tabs: Array<[OperationTab, string]> = [["customers","Customers"],["suppliers","Suppliers"],["purchases","Stock-in"],["returns","Bottle refunds"],["damaged","Damaged"],["deliveries","Deliveries"],["shifts","Shift close"],["expenses","Petty cash"]];
+  const editSupplier = (supplier: OperationRecord) => {
+    if (typeof supplier.id !== "number") return;
+    setEditingSupplierId(supplier.id);
+    setForm({ name: String(supplier.name ?? ""), contact: String(supplier.contact ?? "") });
+  };
   const headers: Record<OperationTab, string[]> = {
-    customers: ["Name","Phone","Suki discount"], suppliers: ["Name","Contact"], purchases: ["Supplier","Reference","Status","Cost"],
+    customers: ["Name","Phone","Suki discount"], suppliers: user.role === "owner" ? ["Name","Contact","Actions"] : ["Name","Contact"], purchases: ["Supplier","Reference","Status","Cost"],
     returns: ["Location","Product","Quantity","Refund","Receipt ID"], damaged: ["Location","Product","Quantity","Cost"], deliveries: ["Customer","Destination","Driver","Status"],
     shifts: ["Location","Expected","Actual","Status","Discrepancy"], expenses: ["Location","Purpose","Amount"]
   };
   const rows = data.map((d) => {
     if (tab === "customers") return [d.name,d.phone,`${d.suki_discount}%`];
-    if (tab === "suppliers") return [d.name,d.contact];
+    if (tab === "suppliers") return [
+      d.name,
+      d.contact,
+      ...(user.role === "owner" && typeof d.id === "number"
+        ? [<button type="button" onClick={() => editSupplier(d)}>Edit supplier</button>]
+        : []),
+    ];
     if (tab === "purchases") return [d.supplier,d.receipt_reference,d.status,`₱${d.total_cost}`];
     if (tab === "returns") return [d.location,d.product,d.quantity,`₱${d.refund_amount}`,d.receipt_reference];
     if (tab === "damaged") return [d.location,d.product,d.quantity,`₱${d.absorbed_cost}`];
@@ -569,11 +587,11 @@ function Operations() {
   return (
     <section>
       <div className="page-heading"><div><p className="eyebrow">Operations</p><h1>{tabs.find((t) => t[0] === tab)?.[1]}</h1></div></div>
-      <div className="operation-tabs">{tabs.map(([id,label]) => <button key={id} className={tab === id ? "active" : ""} onClick={() => { setTab(id); setForm({}); setMessage(""); }}>{label}</button>)}</div>
+      <div className="operation-tabs">{tabs.map(([id,label]) => <button key={id} className={tab === id ? "active" : ""} onClick={() => { setTab(id); setForm({}); setEditingSupplierId(null); setMessage(""); }}>{label}</button>)}</div>
       <div className="two-column" style={{ marginTop: "16px" }}>
         <article className="panel"><h2>New record</h2><form className="grid-form" onSubmit={submit}>
           {tab === "customers" && <>{input("name","Customer name")}{input("phone","Phone")}{input("suki_discount","Suki discount %","number")}</>}
-          {tab === "suppliers" && <>{input("name","Supplier name")}{input("contact","Contact")}</>}
+          {tab === "suppliers" && <>{input("name","Supplier name")}{input("contact","Contact")}{editingSupplierId !== null && <button type="button" className="secondary" onClick={() => { setEditingSupplierId(null); setForm({}); }}>Cancel edit</button>}</>}
           {tab === "purchases" && <>{input("supplier_id","Supplier","text",suppliers.map((s) => ({ value: s.id, label: s.name })))}{input("receipt_reference","Receipt reference")}{input("product_id","Product","text",products.map((p) => ({ value: p.id, label: p.name })))}{input("quantity","Counted quantity","number")}{input("damaged_quantity","Damaged quantity","number")}{input("unit_cost","Unit cost","number")}</>}
           {tab === "returns" && <>
             <label>Receipt / sale ID<input required type="number" min="1" step="1" value={String(form.receipt_reference || "")} onChange={(e) => setForm({ ...form, receipt_reference: e.target.value })} /></label>
@@ -729,7 +747,7 @@ function App() {
         {page === "sales" && <Sales user={user} />}
         {page === "inventory" && <Inventory user={user} />}
         {page === "products" && <Products user={user} />}
-        {page === "operations" && <Operations />}
+        {page === "operations" && <Operations user={user} />}
         {page === "payroll" && <Payroll user={user} />}
         {page === "reports" && <Reports />}
         {page === "users" && <UserManagement />}

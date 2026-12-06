@@ -1424,7 +1424,8 @@ func (s *Server) suppliers(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodPost {
 		var input struct {
-			Name, Contact string
+			Name    string `json:"name"`
+			Contact string `json:"contact"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Name == "" {
 			writeJSON(w, 400, map[string]string{"error": "name is required"})
@@ -1439,6 +1440,36 @@ func (s *Server) suppliers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 201, map[string]any{"id": id})
+		return
+	}
+	if r.Method == http.MethodPut {
+		claims, ok := claimsFromRequest(r, s.secret)
+		if !ok || claims.Role != "owner" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the owner can update suppliers"})
+			return
+		}
+		var input struct {
+			ID      int64  `json:"id"`
+			Name    string `json:"name"`
+			Contact string `json:"contact"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.ID <= 0 || input.Name == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "supplier ID and name are required"})
+			return
+		}
+		rowsAffected, err := s.queries.UpdateSupplier(r.Context(), dbgen.UpdateSupplierParams{
+			Name: input.Name, Contact: input.Contact, ID: input.ID,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if rowsAffected == 0 {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "supplier not found"})
+			return
+		}
+		s.audit(r, "updated", "supplier", input.ID, "supplier details updated")
+		writeJSON(w, http.StatusOK, map[string]string{"message": "supplier updated"})
 		return
 	}
 	writeJSON(w, 405, map[string]string{"error": "method not allowed"})

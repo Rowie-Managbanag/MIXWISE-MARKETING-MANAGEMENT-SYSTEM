@@ -580,6 +580,27 @@ func (q *Queries) RecordAttendance(ctx context.Context, employeeID int64) error 
 	return err
 }
 
+const updateSupplier = `-- name: UpdateSupplier :execrows
+UPDATE suppliers
+SET name = $1::text,
+    contact = $2::text
+WHERE id = $3::bigint
+`
+
+type UpdateSupplierParams struct {
+	Name    string `json:"name"`
+	Contact string `json:"contact"`
+	ID      int64  `json:"id"`
+}
+
+func (q *Queries) UpdateSupplier(ctx context.Context, arg UpdateSupplierParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateSupplier, arg.Name, arg.Contact, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateUserActive = `-- name: UpdateUserActive :exec
 UPDATE users
 SET active = $1

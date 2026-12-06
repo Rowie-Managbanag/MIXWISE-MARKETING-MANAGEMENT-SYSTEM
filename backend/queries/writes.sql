@@ -30,6 +30,12 @@ INSERT INTO suppliers (name, contact)
 VALUES (sqlc.arg(name), sqlc.arg(contact)::text)
 RETURNING id;
 
+-- name: UpdateSupplier :execrows
+UPDATE suppliers
+SET name = sqlc.arg(name)::text,
+    contact = sqlc.arg(contact)::text
+WHERE id = sqlc.arg(id)::bigint;
+
 -- name: CreateDelivery :one
 INSERT INTO deliveries (
     sale_id,

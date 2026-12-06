@@ -91,6 +91,7 @@ type Querier interface {
 	UpdateAdvanceRepayment(ctx context.Context, arg UpdateAdvanceRepaymentParams) error
 	UpdateInventoryForSale(ctx context.Context, arg UpdateInventoryForSaleParams) error
 	UpdateProductPrices(ctx context.Context, arg UpdateProductPricesParams) error
+	UpdateSupplier(ctx context.Context, arg UpdateSupplierParams) (int64, error)
 	UpdateUserActive(ctx context.Context, arg UpdateUserActiveParams) error
 	UpdateUserRole(ctx context.Context, arg UpdateUserRoleParams) error
 }
