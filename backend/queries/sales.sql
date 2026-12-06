@@ -16,6 +16,7 @@ LIMIT 100;
 -- name: GetStoreSaleProduct :one
 SELECT
     i.quantity,
+    p.name,
     p.retail_price::double precision AS unit_price,
     p.bottle_deposit::double precision AS bottle_deposit
 FROM inventory i
@@ -26,6 +27,7 @@ WHERE i.location = 'store'
 -- name: GetWarehouseSaleProduct :one
 SELECT
     i.quantity,
+    p.name,
     p.wholesale_price::double precision AS unit_price,
     p.bottle_deposit::double precision AS bottle_deposit
 FROM inventory i
@@ -70,7 +72,7 @@ VALUES (
     sqlc.arg(total)::double precision::numeric,
     'completed'
 )
-RETURNING id;
+RETURNING id, created_at;
 
 -- name: CreateSaleItem :exec
 INSERT INTO sale_items (

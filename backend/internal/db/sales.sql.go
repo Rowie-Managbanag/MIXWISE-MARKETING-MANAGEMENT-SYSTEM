@@ -34,7 +34,7 @@ VALUES (
     $8::double precision::numeric,
     'completed'
 )
-RETURNING id
+RETURNING id, created_at
 `
 
 type CreateSaleParams struct {
@@ -48,7 +48,12 @@ type CreateSaleParams struct {
 	Total         float64     `json:"total"`
 }
 
-func (q *Queries) CreateSale(ctx context.Context, arg CreateSaleParams) (int64, error) {
+type CreateSaleRow struct {
+	ID        int64              `json:"id"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) CreateSale(ctx context.Context, arg CreateSaleParams) (CreateSaleRow, error) {
 	row := q.db.QueryRow(ctx, createSale,
 		arg.SaleType,
 		arg.Location,
@@ -59,9 +64,9 @@ func (q *Queries) CreateSale(ctx context.Context, arg CreateSaleParams) (int64, 
 		arg.BottleDeposit,
 		arg.Total,
 	)
-	var id int64
-	err := row.Scan(&id)
-	return id, err
+	var i CreateSaleRow
+	err := row.Scan(&i.ID, &i.CreatedAt)
+	return i, err
 }
 
 const createSaleItem = `-- name: CreateSaleItem :exec
@@ -125,6 +130,7 @@ func (q *Queries) GetActiveCustomerDiscount(ctx context.Context, customerID int6
 const getStoreSaleProduct = `-- name: GetStoreSaleProduct :one
 SELECT
     i.quantity,
+    p.name,
     p.retail_price::double precision AS unit_price,
     p.bottle_deposit::double precision AS bottle_deposit
 FROM inventory i
@@ -135,6 +141,7 @@ WHERE i.location = 'store'
 
 type GetStoreSaleProductRow struct {
 	Quantity      int32   `json:"quantity"`
+	Name          string  `json:"name"`
 	UnitPrice     float64 `json:"unit_price"`
 	BottleDeposit float64 `json:"bottle_deposit"`
 }
@@ -142,13 +149,19 @@ type GetStoreSaleProductRow struct {
 func (q *Queries) GetStoreSaleProduct(ctx context.Context, productID int64) (GetStoreSaleProductRow, error) {
 	row := q.db.QueryRow(ctx, getStoreSaleProduct, productID)
 	var i GetStoreSaleProductRow
-	err := row.Scan(&i.Quantity, &i.UnitPrice, &i.BottleDeposit)
+	err := row.Scan(
+		&i.Quantity,
+		&i.Name,
+		&i.UnitPrice,
+		&i.BottleDeposit,
+	)
 	return i, err
 }
 
 const getWarehouseSaleProduct = `-- name: GetWarehouseSaleProduct :one
 SELECT
     i.quantity,
+    p.name,
     p.wholesale_price::double precision AS unit_price,
     p.bottle_deposit::double precision AS bottle_deposit
 FROM inventory i
@@ -159,6 +172,7 @@ WHERE i.location = 'warehouse'
 
 type GetWarehouseSaleProductRow struct {
 	Quantity      int32   `json:"quantity"`
+	Name          string  `json:"name"`
 	UnitPrice     float64 `json:"unit_price"`
 	BottleDeposit float64 `json:"bottle_deposit"`
 }
@@ -166,7 +180,12 @@ type GetWarehouseSaleProductRow struct {
 func (q *Queries) GetWarehouseSaleProduct(ctx context.Context, productID int64) (GetWarehouseSaleProductRow, error) {
 	row := q.db.QueryRow(ctx, getWarehouseSaleProduct, productID)
 	var i GetWarehouseSaleProductRow
-	err := row.Scan(&i.Quantity, &i.UnitPrice, &i.BottleDeposit)
+	err := row.Scan(
+		&i.Quantity,
+		&i.Name,
+		&i.UnitPrice,
+		&i.BottleDeposit,
+	)
 	return i, err
 }
 

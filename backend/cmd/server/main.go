@@ -808,6 +808,7 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 		queries := dbgen.New(tx)
 		var subtotal, discount, bottleDeposit float64
 		type saleItem struct {
+			name     string
 			id       int64
 			quantity int
 			price    float64
@@ -818,14 +819,15 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 		for _, item := range input.Items {
 			var stock, available int
 			var price, deposit float64
+			var productName string
 			if input.Location == "store" {
 				product, queryErr := queries.GetStoreSaleProduct(r.Context(), item.ProductID)
 				err = queryErr
-				stock, price, deposit = int(product.Quantity), product.UnitPrice, product.BottleDeposit
+				stock, price, deposit, productName = int(product.Quantity), product.UnitPrice, product.BottleDeposit, product.Name
 			} else {
 				product, queryErr := queries.GetWarehouseSaleProduct(r.Context(), item.ProductID)
 				err = queryErr
-				stock, price, deposit = int(product.Quantity), product.UnitPrice, product.BottleDeposit
+				stock, price, deposit, productName = int(product.Quantity), product.UnitPrice, product.BottleDeposit, product.Name
 			}
 			if err != nil {
 				if !errors.Is(err, pgx.ErrNoRows) {
@@ -863,14 +865,17 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, 500, map[string]string{"error": err.Error()})
 				return
 			}
-			items = append(items, saleItem{id: item.ProductID, quantity: item.Quantity, price: price, deposit: deposit, returned: item.ReturnedBottles})
+			items = append(items, saleItem{
+				name: productName, id: item.ProductID, quantity: item.Quantity,
+				price: price, deposit: deposit, returned: item.ReturnedBottles,
+			})
 		}
 		total := subtotal - discount + bottleDeposit
 		var customerID pgtype.Int8
 		if input.CustomerID != nil {
 			customerID = pgtype.Int8{Int64: *input.CustomerID, Valid: true}
 		}
-		saleID, err := queries.CreateSale(r.Context(), dbgen.CreateSaleParams{
+		saleRecord, err := queries.CreateSale(r.Context(), dbgen.CreateSaleParams{
 			SaleType: input.SaleType, Location: input.Location, CustomerID: customerID,
 			CashierID: claims.UserID, Subtotal: subtotal, Discount: discount,
 			BottleDeposit: bottleDeposit, Total: total,
@@ -879,6 +884,7 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
+		saleID := saleRecord.ID
 		for _, item := range items {
 			err = queries.CreateSaleItem(r.Context(), dbgen.CreateSaleItemParams{
 				SaleID: saleID, ProductID: item.id, Quantity: int64(item.quantity),
@@ -898,7 +904,21 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, 201, map[string]any{"id": saleID, "subtotal": subtotal, "discount": discount, "bottle_deposit": bottleDeposit, "total": total})
+		receiptItems := make([]map[string]any, 0, len(items))
+		for _, item := range items {
+			receiptItems = append(receiptItems, map[string]any{
+				"product": item.name, "quantity": item.quantity,
+				"unit_price": item.price, "line_total": item.price * float64(item.quantity),
+				"returned_bottles":  item.returned,
+				"deposit_collected": item.deposit * float64(item.quantity-item.returned),
+			})
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"id": saleID, "sale_type": input.SaleType, "location": input.Location,
+			"subtotal": subtotal, "discount": discount, "bottle_deposit": bottleDeposit,
+			"total": total, "items": receiptItems,
+			"issued_at": saleRecord.CreatedAt.Time.Format(time.RFC3339),
+		})
 		return
 	}
 	writeJSON(w, 405, map[string]string{"error": "method not allowed"})

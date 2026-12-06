@@ -6,6 +6,7 @@ Integrated sales, inventory, reconciliation, and payroll system for Mixwise Mark
 
 - Next.js App Router with TypeScript client screens, Tailwind CSS, and shadcn/ui setup
 - Gin-routed Go API with SQLC-generated authentication, product, dashboard, operational list, filtered report, and workflow queries; sales, purchase receiving, stock transfers, receipt-validated bottle returns, damaged-stock adjustments, cash-advance decisions, payroll repayment, and attendance clock-out use SQLC queries bound to their existing transactions
+- Sales provide an itemized receipt with stored prices and sale totals that cashiers can print after checkout
 - PostgreSQL
 - Docker Compose
 
@@ -43,5 +44,7 @@ Migration `007_inventory_count_audits.sql` creates the audit history for owner-r
 Cash advances move through `pending`, `approved`, `disbursed`, and `deducted` (or `rejected`) states. Only owners approve or reject requests; an authorized cashier records disbursement. Disbursement reduces the employee's wage balance, and payroll repays disbursed advances oldest first while carrying any remaining wage or advance balance forward.
 
 Bottle refunds require a completed sale ID (the receipt ID) and a product from that sale. The backend checks the unreturned quantity, derives the refund from the bottle-deposit amount recorded on the sale item, and records the returned empties at the sale location. Migration 005 seeds the new per-item deposit field on legacy sales from current product settings; new sales capture the exact deposit at sale time.
+
+After checkout, the sales screen displays an itemized receipt with the sale timestamp, products, prices, discounts, bottle deposits, location, and wholesale customer when applicable. Cashiers can print the receipt without printing the rest of the application.
 
 Owner reports can be filtered by inclusive start/end dates and location, then exported as CSV or printed. They include fast- and slow-moving product views, including products with zero sales in the selected period. Payroll costs are not assigned to a location in reports, so location-filtered reports do not calculate estimated profit.

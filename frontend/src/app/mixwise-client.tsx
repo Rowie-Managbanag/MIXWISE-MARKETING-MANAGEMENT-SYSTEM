@@ -85,6 +85,26 @@ type Sale = {
   status: string;
 };
 
+type SaleReceipt = {
+  id: number;
+  sale_type: string;
+  location: string;
+  subtotal: number;
+  discount: number;
+  bottle_deposit: number;
+  total: number;
+  issued_at: string;
+  customer_name?: string;
+  items: Array<{
+    product: string;
+    quantity: number;
+    unit_price: number;
+    line_total: number;
+    returned_bottles: number;
+    deposit_collected: number;
+  }>;
+};
+
 type Employee = {
   id: number;
   name: string;
@@ -437,6 +457,7 @@ function Sales({ user }: { user: User }) {
   const [sales, setSales] = useState<Sale[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [receipt, setReceipt] = useState<SaleReceipt | null>(null);
   const [form, setForm] = useState<SaleForm>({
     sale_type: "retail", location: "store", customer_id: "",
     items: [{ product_id: "", quantity: "1", returned_bottles: "0" }],
@@ -459,7 +480,7 @@ function Sales({ user }: { user: User }) {
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     try {
-      await api<unknown>("/api/sales", { method: "POST", body: JSON.stringify({
+      const created = await api<Omit<SaleReceipt, "customer_name">>("/api/sales", { method: "POST", body: JSON.stringify({
         sale_type: form.sale_type,
         location: form.location,
         customer_id: form.sale_type === "wholesale" && form.customer_id ? Number(form.customer_id) : undefined,
@@ -470,12 +491,20 @@ function Sales({ user }: { user: User }) {
           returned_bottles: Number(item.returned_bottles),
         })),
       }) });
+      const customerName = customers.find((customer) => customer.id === Number(form.customer_id))?.name;
+      setReceipt({ ...created, customer_name: customerName });
       setMessage("Sale completed.");
       load();
     } catch (err) { setMessage(errorMessage(err)); }
   };
+  const printReceipt = () => {
+    const cleanup = () => document.body.classList.remove("printing-receipt");
+    document.body.classList.add("printing-receipt");
+    window.addEventListener("afterprint", cleanup, { once: true });
+    window.print();
+  };
   return (
-    <section>
+    <section className="sales-page">
       <div className="page-heading"><div><p className="eyebrow">Transactions</p><h1>Sales</h1></div></div>
       <div className="two-column">
         <article className="panel"><h2>New sale</h2><form className="grid-form" onSubmit={submit}>
@@ -493,6 +522,29 @@ function Sales({ user }: { user: User }) {
         </form>{message && <p className="form-message">{message}</p>}</article>
         <article className="panel"><h2>Recent sales</h2><DataTable headers={["Sale ID","Type","Location","Total","Status"]} rows={sales.map((s) => [s.id,s.sale_type,s.location,`₱${Number(s.total).toLocaleString()}`,s.status])} /></article>
       </div>
+      {receipt && <article className="panel receipt-print" aria-label="Sale receipt">
+        <div className="receipt-heading"><div><p className="eyebrow">Mixwise Marketing</p><h2>Sales receipt</h2></div><strong>#{receipt.id}</strong></div>
+        <p className="receipt-meta">Issued {new Date(receipt.issued_at).toLocaleString()} · {receipt.location} · {receipt.sale_type}</p>
+        {receipt.customer_name && <p className="receipt-meta">Customer: {receipt.customer_name}</p>}
+        <div className="table-wrap"><table><thead><tr><th>Item</th><th>Qty</th><th>Unit price</th><th>Amount</th></tr></thead><tbody>
+          {receipt.items.map((item, index) => <React.Fragment key={`${item.product}-${index}`}>
+            <tr><td>{item.product}</td><td>{item.quantity}</td><td>₱{item.unit_price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td><td>₱{item.line_total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>
+            {(item.returned_bottles > 0 || item.deposit_collected > 0) && <tr className="receipt-detail"><td colSpan={4}>
+              {item.returned_bottles > 0 && `Returned bottles: ${item.returned_bottles}`}
+              {item.returned_bottles > 0 && item.deposit_collected > 0 && " · "}
+              {item.deposit_collected > 0 && `Bottle deposit: ₱${item.deposit_collected.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+            </td></tr>}
+          </React.Fragment>)}
+        </tbody></table></div>
+        <dl className="receipt-totals">
+          <div><dt>Subtotal</dt><dd>₱{receipt.subtotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</dd></div>
+          {receipt.discount > 0 && <div><dt>Discount</dt><dd>−₱{receipt.discount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</dd></div>}
+          {receipt.bottle_deposit > 0 && <div><dt>Bottle deposit</dt><dd>₱{receipt.bottle_deposit.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</dd></div>}
+          <div className="receipt-grand-total"><dt>Total</dt><dd>₱{receipt.total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</dd></div>
+        </dl>
+        <p className="receipt-thanks">Thank you for your purchase.</p>
+        <div className="no-print"><button type="button" onClick={printReceipt}>Print receipt</button></div>
+      </article>}
     </section>
   );
 }

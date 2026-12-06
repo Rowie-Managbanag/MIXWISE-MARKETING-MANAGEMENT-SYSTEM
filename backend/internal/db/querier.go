@@ -31,7 +31,7 @@ type Querier interface {
 	CreatePurchaseDamageRecord(ctx context.Context, arg CreatePurchaseDamageRecordParams) error
 	CreatePurchaseOrder(ctx context.Context, arg CreatePurchaseOrderParams) (int64, error)
 	CreatePurchaseOrderItem(ctx context.Context, arg CreatePurchaseOrderItemParams) error
-	CreateSale(ctx context.Context, arg CreateSaleParams) (int64, error)
+	CreateSale(ctx context.Context, arg CreateSaleParams) (CreateSaleRow, error)
 	CreateSaleItem(ctx context.Context, arg CreateSaleItemParams) error
 	CreateShiftRecord(ctx context.Context, arg CreateShiftRecordParams) (int64, error)
 	CreateStockTransaction(ctx context.Context, arg CreateStockTransactionParams) error

@@ -70,6 +70,17 @@ button:hover { background: #164936; }
 .green { color: #16794d; } .blue { color: #2874a6; } .amber { color: #b87920; } .violet { color: #7557a3; }
 .panel { border: 1px solid #e1e8e4; border-radius: 14px; background: white; padding: 22px; }
 .panel h2 { margin: 0 0 18px; font-size: 18px; }
+.receipt-print { max-width: 720px; margin: 16px auto 0; }
+.receipt-heading { display: flex; justify-content: space-between; align-items: center; }
+.receipt-heading .eyebrow { margin-top: 0; }
+.receipt-heading h2 { margin-bottom: 0; }
+.receipt-meta, .receipt-thanks { color: #71827c; font-size: 13px; }
+.receipt-detail td { padding-top: 0; border-top: 0; color: #71827c; font-size: 12px; }
+.receipt-totals { width: min(320px, 100%); margin: 18px 0 0 auto; }
+.receipt-totals div { display: flex; justify-content: space-between; gap: 16px; padding: 5px 0; }
+.receipt-totals dt, .receipt-totals dd { margin: 0; }
+.receipt-grand-total { border-top: 1px solid #d6dfda; font-weight: 800; }
+.receipt-thanks { margin: 20px 0; text-align: center; }
 .low-stock-warning { margin-bottom: 16px; padding: 16px 20px; border: 1px solid #f0c98e; border-radius: 12px; background: #fff8eb; color: #805314; }
 .low-stock-warning ul { margin: 8px 0 0; padding-left: 20px; }
 .low-stock-warning li + li { margin-top: 4px; }
@@ -123,4 +134,6 @@ label input[type="checkbox"] { width: 16px; height: 16px; margin-right: 8px; box
   .app-shell aside, .topbar, .no-print { display: none !important; }
   .content section { padding: 0; }
   .panel, .stat-card { break-inside: avoid; box-shadow: none; }
+  body.printing-receipt .content > .sales-page > :not(.receipt-print) { display: none !important; }
+  body.printing-receipt .receipt-print { max-width: none; margin: 0; border: 0; padding: 0; }
 }
