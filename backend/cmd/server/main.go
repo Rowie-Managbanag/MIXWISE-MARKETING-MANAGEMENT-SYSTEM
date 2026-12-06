@@ -1842,51 +1842,23 @@ func (s *Server) shifts(w http.ResponseWriter, r *http.Request) {
 func (s *Server) advances(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		rows, err := s.db.Query(r.Context(), `
-			SELECT a.id,e.name,a.amount::text,a.status,a.repaid_amount::text,
-			       COALESCE(requester.name,''),COALESCE(approver.name,''),
-			       COALESCE(disburser.name,''),COALESCE(rejecter.name,''),
-			       COALESCE(a.requested_at,a.created_at),a.approved_at,a.disbursed_at,a.rejected_at,
-			       a.rejection_reason
-			FROM advances a
-			JOIN employees e ON e.id=a.employee_id
-			LEFT JOIN users requester ON requester.id=a.requested_by
-			LEFT JOIN users approver ON approver.id=a.approved_by
-			LEFT JOIN users disburser ON disburser.id=a.disbursed_by
-			LEFT JOIN users rejecter ON rejecter.id=a.rejected_by
-			ORDER BY a.created_at DESC,a.id DESC
-		`)
+		rows, err := s.queries.ListCashAdvances(r.Context())
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load cash advances"})
 			return
 		}
-		defer rows.Close()
-		items := make([]map[string]any, 0)
-		for rows.Next() {
-			var id int64
-			var name, status, requestedBy, approvedBy, disbursedBy, rejectedBy, rejectionReason string
-			var amount, repaid string
-			var requestedAt time.Time
-			var approvedAt, disbursedAt, rejectedAt *time.Time
-			if err := rows.Scan(
-				&id, &name, &amount, &status, &repaid, &requestedBy, &approvedBy,
-				&disbursedBy, &rejectedBy, &requestedAt, &approvedAt, &disbursedAt,
-				&rejectedAt, &rejectionReason,
-			); err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read cash advances"})
-				return
-			}
+		items := make([]map[string]any, 0, len(rows))
+		for _, advance := range rows {
 			items = append(items, map[string]any{
-				"id": id, "employee": name, "amount": json.Number(amount), "status": status,
-				"repaid_amount": json.Number(repaid), "requested_by": requestedBy, "approved_by": approvedBy,
-				"disbursed_by": disbursedBy, "rejected_by": rejectedBy,
-				"requested_at": requestedAt, "approved_at": approvedAt, "disbursed_at": disbursedAt,
-				"rejected_at": rejectedAt, "rejection_reason": rejectionReason,
+				"id": advance.ID, "employee": advance.Employee,
+				"amount": json.Number(advance.Amount), "status": advance.Status,
+				"repaid_amount": json.Number(advance.RepaidAmount),
+				"requested_by":  advance.RequestedBy, "approved_by": advance.ApprovedBy,
+				"disbursed_by": advance.DisbursedBy, "rejected_by": advance.RejectedBy,
+				"requested_at": advance.RequestedAt, "approved_at": advance.ApprovedAt,
+				"disbursed_at": advance.DisbursedAt, "rejected_at": advance.RejectedAt,
+				"rejection_reason": advance.RejectionReason,
 			})
-		}
-		if err := rows.Err(); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read cash advances"})
-			return
 		}
 		writeJSON(w, http.StatusOK, items)
 	case http.MethodPost:
@@ -2147,31 +2119,21 @@ func (s *Server) disburseAdvance(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) payroll(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		rows, err := s.db.Query(r.Context(), `SELECT pp.id,e.name,pp.gross_amount::text,pp.advance_deduction::text,pp.net_amount::text,pp.remaining_balance::text,pp.paid_at FROM payroll_payouts pp JOIN employees e ON e.id=pp.employee_id ORDER BY pp.paid_at DESC`)
+		rows, err := s.queries.ListPayrollPayouts(r.Context())
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		defer rows.Close()
-		items := []map[string]any{}
-		for rows.Next() {
-			var id int64
-			var name string
-			var gross, deduction, net, remaining string
-			var paid time.Time
-			if err := rows.Scan(&id, &name, &gross, &deduction, &net, &remaining, &paid); err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read payroll payouts"})
-				return
-			}
+		items := make([]map[string]any, 0, len(rows))
+		for _, payout := range rows {
 			items = append(items, map[string]any{
-				"id": id, "employee": name, "gross_amount": json.Number(gross),
-				"advance_deduction": json.Number(deduction), "net_amount": json.Number(net),
-				"remaining_balance": json.Number(remaining), "paid_at": paid,
+				"id": payout.ID, "employee": payout.Employee,
+				"gross_amount":      json.Number(payout.GrossAmount),
+				"advance_deduction": json.Number(payout.AdvanceDeduction),
+				"net_amount":        json.Number(payout.NetAmount),
+				"remaining_balance": json.Number(payout.RemainingBalance),
+				"paid_at":           payout.PaidAt,
 			})
-		}
-		if err := rows.Err(); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read payroll payouts"})
-			return
 		}
 		writeJSON(w, 200, items)
 		return
