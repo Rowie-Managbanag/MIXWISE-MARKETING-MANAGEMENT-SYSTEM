@@ -1714,21 +1714,30 @@ func (s *Server) damagedStock(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer tx.Rollback(r.Context())
-		tag, err := tx.Exec(r.Context(), `UPDATE inventory SET quantity=GREATEST(quantity-$1,0) WHERE location=$2 AND product_id=$3`, input.Quantity, input.Location, input.ProductID)
-		if err != nil || tag.RowsAffected() == 0 {
+		queries := dbgen.New(tx)
+		affected, err := queries.AdjustInventoryForDamage(r.Context(), dbgen.AdjustInventoryForDamageParams{
+			Quantity: int64(input.Quantity), Location: input.Location, ProductID: input.ProductID,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if affected == 0 {
 			writeJSON(w, 400, map[string]string{"error": "inventory location or product not found"})
 			return
 		}
 		cost := float64(input.Quantity) * input.UnitCost
-		var id int64
-		err = tx.QueryRow(r.Context(), `INSERT INTO damaged_stock(location,product_id,quantity,reason,absorbed_cost,recorded_by) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,
-			input.Location, input.ProductID, input.Quantity, input.Reason, cost, claims.UserID).Scan(&id)
+		id, err := queries.CreateDamagedStock(r.Context(), dbgen.CreateDamagedStockParams{
+			Location: input.Location, ProductID: input.ProductID,
+			Quantity: int64(input.Quantity), Reason: input.Reason,
+			AbsorbedCost: cost, RecordedBy: claims.UserID,
+		})
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
 		unitCost := input.UnitCost
-		if err = s.recordStockTransaction(r, dbgen.New(tx), input.Location, input.ProductID, "damage", -input.Quantity, fmt.Sprintf("damage:%d", id), &unitCost); err != nil {
+		if err = s.recordStockTransaction(r, queries, input.Location, input.ProductID, "damage", -input.Quantity, fmt.Sprintf("damage:%d", id), &unitCost); err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}

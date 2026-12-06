@@ -28,6 +28,27 @@ func (q *Queries) AddWarehouseInventory(ctx context.Context, arg AddWarehouseInv
 	return err
 }
 
+const adjustInventoryForDamage = `-- name: AdjustInventoryForDamage :execrows
+UPDATE inventory
+SET quantity = GREATEST(quantity - $1::bigint::integer, 0)
+WHERE location = $2
+  AND product_id = $3::bigint
+`
+
+type AdjustInventoryForDamageParams struct {
+	Quantity  int64  `json:"quantity"`
+	Location  string `json:"location"`
+	ProductID int64  `json:"product_id"`
+}
+
+func (q *Queries) AdjustInventoryForDamage(ctx context.Context, arg AdjustInventoryForDamageParams) (int64, error) {
+	result, err := q.db.Exec(ctx, adjustInventoryForDamage, arg.Quantity, arg.Location, arg.ProductID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const createAuditLog = `-- name: CreateAuditLog :exec
 INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
 VALUES (
@@ -76,6 +97,49 @@ type CreateCustomerParams struct {
 
 func (q *Queries) CreateCustomer(ctx context.Context, arg CreateCustomerParams) (int64, error) {
 	row := q.db.QueryRow(ctx, createCustomer, arg.Name, arg.Phone, arg.SukiDiscount)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const createDamagedStock = `-- name: CreateDamagedStock :one
+INSERT INTO damaged_stock (
+    location,
+    product_id,
+    quantity,
+    reason,
+    absorbed_cost,
+    recorded_by
+)
+VALUES (
+    $1,
+    $2::bigint,
+    $3::bigint::integer,
+    $4::text,
+    $5::double precision::numeric,
+    $6::bigint
+)
+RETURNING id
+`
+
+type CreateDamagedStockParams struct {
+	Location     string  `json:"location"`
+	ProductID    int64   `json:"product_id"`
+	Quantity     int64   `json:"quantity"`
+	Reason       string  `json:"reason"`
+	AbsorbedCost float64 `json:"absorbed_cost"`
+	RecordedBy   int64   `json:"recorded_by"`
+}
+
+func (q *Queries) CreateDamagedStock(ctx context.Context, arg CreateDamagedStockParams) (int64, error) {
+	row := q.db.QueryRow(ctx, createDamagedStock,
+		arg.Location,
+		arg.ProductID,
+		arg.Quantity,
+		arg.Reason,
+		arg.AbsorbedCost,
+		arg.RecordedBy,
+	)
 	var id int64
 	err := row.Scan(&id)
 	return id, err

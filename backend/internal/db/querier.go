@@ -13,9 +13,11 @@ type Querier interface {
 	AddStockTransferItem(ctx context.Context, arg AddStockTransferItemParams) (int64, error)
 	AddStoreInventory(ctx context.Context, arg AddStoreInventoryParams) error
 	AddWarehouseInventory(ctx context.Context, arg AddWarehouseInventoryParams) error
+	AdjustInventoryForDamage(ctx context.Context, arg AdjustInventoryForDamageParams) (int64, error)
 	CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) error
 	CreateBottleReturn(ctx context.Context, arg CreateBottleReturnParams) (int64, error)
 	CreateCustomer(ctx context.Context, arg CreateCustomerParams) (int64, error)
+	CreateDamagedStock(ctx context.Context, arg CreateDamagedStockParams) (int64, error)
 	CreateDelivery(ctx context.Context, arg CreateDeliveryParams) (int64, error)
 	CreateEmployee(ctx context.Context, arg CreateEmployeeParams) error
 	CreatePettyExpense(ctx context.Context, arg CreatePettyExpenseParams) error

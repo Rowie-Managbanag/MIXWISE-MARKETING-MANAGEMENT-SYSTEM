@@ -201,3 +201,28 @@ VALUES (
     sqlc.narg(unit_cost)::double precision::numeric,
     sqlc.narg(created_by)::bigint
 );
+
+-- name: AdjustInventoryForDamage :execrows
+UPDATE inventory
+SET quantity = GREATEST(quantity - sqlc.arg(quantity)::bigint::integer, 0)
+WHERE location = sqlc.arg(location)
+  AND product_id = sqlc.arg(product_id)::bigint;
+
+-- name: CreateDamagedStock :one
+INSERT INTO damaged_stock (
+    location,
+    product_id,
+    quantity,
+    reason,
+    absorbed_cost,
+    recorded_by
+)
+VALUES (
+    sqlc.arg(location),
+    sqlc.arg(product_id)::bigint,
+    sqlc.arg(quantity)::bigint::integer,
+    sqlc.arg(reason)::text,
+    sqlc.arg(absorbed_cost)::double precision::numeric,
+    sqlc.arg(recorded_by)::bigint
+)
+RETURNING id;
