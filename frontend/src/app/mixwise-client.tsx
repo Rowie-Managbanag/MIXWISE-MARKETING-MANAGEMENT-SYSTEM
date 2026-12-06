@@ -1,38 +1,145 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
 
-function api(path, options = {}) {
+type User = {
+  id: number;
+  name: string;
+  username?: string;
+  role: string;
+  active?: boolean;
+};
+
+type Product = {
+  id: number;
+  name: string;
+  category: string;
+  retail_price: number;
+  wholesale_price: number;
+  bottle_deposit: number;
+};
+
+type DashboardStats = {
+  today_sales: number;
+  month_sales: number;
+  stock_units: number;
+  active_advances: number;
+};
+
+type InventoryItem = {
+  location: string;
+  product: string;
+  quantity: number;
+  empty_bottles: number;
+  reorder_level: number;
+};
+
+type StockTransfer = {
+  id: number;
+  items: Array<{ product: string; quantity: number }>;
+  requested_by: string;
+  status: string;
+  rejection_reason?: string;
+  released_by?: string;
+  received_by?: string;
+};
+
+type Sale = {
+  id: number;
+  sale_type: string;
+  location: string;
+  total: number;
+  status: string;
+};
+
+type Employee = {
+  id: number;
+  name: string;
+  role: string;
+  daily_rate: number;
+  wage_balance: number;
+};
+
+type Advance = {
+  employee: string;
+  amount: number;
+  repaid_amount: number;
+  status: string;
+  rejection_reason?: string;
+  requested_by: string;
+  approved_by: string;
+  disbursed_by: string;
+  id: number;
+};
+
+type PayrollPayout = {
+  employee: string;
+  gross_amount: number;
+  advance_deduction: number;
+  net_amount: number;
+};
+
+type OperationTab =
+  | "customers"
+  | "suppliers"
+  | "purchases"
+  | "returns"
+  | "damaged"
+  | "deliveries"
+  | "shifts"
+  | "expenses";
+
+type OperationRecord = {
+  [key: string]: string | number | boolean | null | undefined;
+};
+
+type OperationForm = Record<string, string | boolean>;
+type SelectOption = { value: string | number; label: string };
+
+type Report = {
+  sales_total: number;
+  purchase_cost: number;
+  payroll_cost: number;
+  estimated_profit: number | null;
+  product_movement: Array<{ product: string; units_sold: number }>;
+};
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : "Request failed";
+}
+
+function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = localStorage.getItem("mixwise_token");
+  const headers = new Headers({
+    "Content-Type": "application/json",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  });
+  new Headers(options.headers).forEach((value, key) => headers.set(key, value));
   return fetch(`${API}${path}`, {
     ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...options.headers,
-    },
+    headers,
   }).then(async (response) => {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Request failed");
-    return data;
+    return data as T;
   });
 }
 
-function Login({ onLogin }) {
+function Login({ onLogin }: { onLogin: (user: User) => void }) {
   const [username, setUsername] = useState("owner");
   const [password, setPassword] = useState("owner123");
   const [error, setError] = useState("");
-  const submit = async (event) => {
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError("");
     try {
-      const result = await api("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password }) });
+      const result = await api<{ token: string; user: User }>("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password }) });
       localStorage.setItem("mixwise_token", result.token);
       onLogin(result.user);
     } catch (err) {
-      setError(err.message);
+      setError(errorMessage(err));
     }
   };
   return (
@@ -53,13 +160,13 @@ function Login({ onLogin }) {
   );
 }
 
-function StatCard({ label, value, tone }) {
+function StatCard({ label, value, tone }: { label: string; value: string; tone: string }) {
   return <article className="stat-card"><span>{label}</span><strong className={tone}>{value}</strong></article>;
 }
 
 function Dashboard() {
-  const [stats, setStats] = useState(null);
-  useEffect(() => { api("/api/dashboard").then(setStats).catch(() => setStats(null)); }, []);
+  const [stats, setStats] = useState<DashboardStats | null>(null);
+  useEffect(() => { api<DashboardStats>("/api/dashboard").then(setStats).catch(() => setStats(null)); }, []);
   return (
     <section>
       <div className="page-heading"><div><p className="eyebrow">Overview</p><h1>Good day</h1></div></div>
@@ -75,15 +182,15 @@ function Dashboard() {
 }
 
 function Products() {
-  const [products, setProducts] = useState([]);
+  const [products, setProducts] = useState<Product[]>([]);
   const [form, setForm] = useState({ name: "", category: "beverage", retail_price: "", wholesale_price: "", bottle_deposit: "", reorder_level: "" });
   const [message, setMessage] = useState("");
-  const load = () => api("/api/products").then(setProducts).catch(() => setProducts([]));
-  useEffect(load, []);
-  const submit = async (event) => {
+  const load = () => api<Product[]>("/api/products").then(setProducts).catch(() => setProducts([]));
+  useEffect(() => { void load(); }, []);
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     try {
-      await api("/api/products", { method: "POST", body: JSON.stringify({
+      await api<unknown>("/api/products", { method: "POST", body: JSON.stringify({
         ...form,
         retail_price: Number(form.retail_price),
         wholesale_price: Number(form.wholesale_price),
@@ -93,7 +200,7 @@ function Products() {
       setMessage("Product created.");
       setForm({ name: "", category: "beverage", retail_price: "", wholesale_price: "", bottle_deposit: "", reorder_level: "" });
       load();
-    } catch (err) { setMessage(err.message); }
+    } catch (err) { setMessage(errorMessage(err)); }
   };
   return (
     <section>
@@ -118,43 +225,43 @@ function Products() {
   );
 }
 
-function Inventory({ user }) {
-  const [items, setItems] = useState([]);
-  const [products, setProducts] = useState([]);
-  const [transfers, setTransfers] = useState([]);
+function Inventory({ user }: { user: User }) {
+  const [items, setItems] = useState<InventoryItem[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [transfers, setTransfers] = useState<StockTransfer[]>([]);
   const [form, setForm] = useState({ items: [{ product_id: "", quantity: "1" }] });
   const [message, setMessage] = useState("");
   const lowStockItems = items.filter((item) => Number(item.quantity) <= Number(item.reorder_level));
   const load = () => {
-    api("/api/inventory").then(setItems).catch(() => setItems([]));
-    api("/api/products").then(setProducts).catch(() => setProducts([]));
-    api("/api/transfers").then(setTransfers).catch(() => setTransfers([]));
+    api<InventoryItem[]>("/api/inventory").then(setItems).catch(() => setItems([]));
+    api<Product[]>("/api/products").then(setProducts).catch(() => setProducts([]));
+    api<StockTransfer[]>("/api/transfers").then(setTransfers).catch(() => setTransfers([]));
   };
-  useEffect(load, []);
-  const updateTransferItem = (index, field, value) => {
+  useEffect(() => { load(); }, []);
+  const updateTransferItem = (index: number, field: "product_id" | "quantity", value: string) => {
     setForm((current) => ({
       ...current,
       items: current.items.map((item, itemIndex) => itemIndex === index ? { ...item, [field]: value } : item),
     }));
   };
-  const requestTransfer = async (event) => {
+  const requestTransfer = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     try {
-      await api("/api/transfers", {
+      await api<unknown>("/api/transfers", {
         method: "POST",
         body: JSON.stringify({ items: form.items.map((item) => ({ product_id: Number(item.product_id), quantity: Number(item.quantity) })) }),
       });
       setMessage("Transfer request submitted for warehouse review.");
       setForm({ items: [{ product_id: "", quantity: "1" }] });
       load();
-    } catch (err) { setMessage(err.message); }
+    } catch (err) { setMessage(errorMessage(err)); }
   };
-  const updateTransfer = async (id, action, success) => {
+  const updateTransfer = async (id: number, action: string, success: string) => {
     try {
-      await api(`/api/transfers/${id}/${action}`, { method: "POST", body: JSON.stringify({}) });
+      await api<unknown>(`/api/transfers/${id}/${action}`, { method: "POST", body: JSON.stringify({}) });
       setMessage(success);
       load();
-    } catch (err) { setMessage(err.message); }
+    } catch (err) { setMessage(errorMessage(err)); }
   };
   const canRequestTransfer = user.role === "owner" || user.role === "store_cashier";
   const canReleaseTransfer = user.role === "owner" || user.role === "warehouse_cashier";
@@ -218,16 +325,16 @@ function Inventory({ user }) {
 }
 
 function Sales() {
-  const [sales, setSales] = useState([]);
-  const [products, setProducts] = useState([]);
+  const [sales, setSales] = useState<Sale[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
   const [form, setForm] = useState({ sale_type: "retail", location: "store", product_id: "", quantity: "1", returned_bottles: "0" });
   const [message, setMessage] = useState("");
-  const load = () => { api("/api/sales").then(setSales).catch(() => setSales([])); api("/api/products").then(setProducts).catch(() => setProducts([])); };
-  useEffect(load, []);
-  const submit = async (event) => {
+  const load = () => { api<Sale[]>("/api/sales").then(setSales).catch(() => setSales([])); api<Product[]>("/api/products").then(setProducts).catch(() => setProducts([])); };
+  useEffect(() => { load(); }, []);
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     try {
-      await api("/api/sales", { method: "POST", body: JSON.stringify({
+      await api<unknown>("/api/sales", { method: "POST", body: JSON.stringify({
         sale_type: form.sale_type,
         location: form.location,
         paid: true,
@@ -235,7 +342,7 @@ function Sales() {
       }) });
       setMessage("Sale completed.");
       load();
-    } catch (err) { setMessage(err.message); }
+    } catch (err) { setMessage(errorMessage(err)); }
   };
   return (
     <section>
@@ -255,27 +362,27 @@ function Sales() {
   );
 }
 
-function Payroll({ user }) {
-  const [employees, setEmployees] = useState([]);
-  const [advances, setAdvances] = useState([]);
-  const [payouts, setPayouts] = useState([]);
+function Payroll({ user }: { user: User }) {
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [advances, setAdvances] = useState<Advance[]>([]);
+  const [payouts, setPayouts] = useState<PayrollPayout[]>([]);
   const [employeeForm, setEmployeeForm] = useState({ name: "", role: "laborer", daily_rate: "" });
   const [attendanceForm, setAttendanceForm] = useState({ employee_id: "", out: false, half_day: false });
   const [advanceForm, setAdvanceForm] = useState({ employee_id: "", amount: "" });
   const [payoutForm, setPayoutForm] = useState({ employee_id: "", gross_amount: "" });
   const [message, setMessage] = useState("");
   const load = () => {
-    api("/api/employees").then(setEmployees).catch(() => setEmployees([]));
-    api("/api/advances").then(setAdvances).catch(() => setAdvances([]));
-    api("/api/payroll").then(setPayouts).catch(() => setPayouts([]));
+    api<Employee[]>("/api/employees").then(setEmployees).catch(() => setEmployees([]));
+    api<Advance[]>("/api/advances").then(setAdvances).catch(() => setAdvances([]));
+    api<PayrollPayout[]>("/api/payroll").then(setPayouts).catch(() => setPayouts([]));
   };
-  useEffect(load, []);
-  const submit = async (path, body, success) => {
+  useEffect(() => { load(); }, []);
+  const submit = async (path: string, body: object, success: string) => {
     try {
-      await api(path, { method: "POST", body: JSON.stringify(body) });
+      await api<unknown>(path, { method: "POST", body: JSON.stringify(body) });
       setMessage(success);
       load();
-    } catch (err) { setMessage(err.message); }
+    } catch (err) { setMessage(errorMessage(err)); }
   };
   const canDisburseAdvances = ["owner", "warehouse_cashier", "store_cashier"].includes(user.role);
   const advanceRows = advances.map((advance) => {
@@ -341,22 +448,22 @@ function Payroll({ user }) {
 }
 
 function Operations() {
-  const [tab, setTab] = useState("customers");
-  const [data, setData] = useState([]);
-  const [products, setProducts] = useState([]);
-  const [suppliers, setSuppliers] = useState([]);
-  const [form, setForm] = useState({});
+  const [tab, setTab] = useState<OperationTab>("customers");
+  const [data, setData] = useState<OperationRecord[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [suppliers, setSuppliers] = useState<Array<{ id: number; name: string }>>([]);
+  const [form, setForm] = useState<OperationForm>({});
   const [message, setMessage] = useState("");
-  const endpoints = { customers: "/api/customers", suppliers: "/api/suppliers", purchases: "/api/purchases", returns: "/api/bottle-returns", damaged: "/api/damaged-stock", deliveries: "/api/deliveries", shifts: "/api/shifts", expenses: "/api/expenses" };
+  const endpoints: Record<OperationTab, string> = { customers: "/api/customers", suppliers: "/api/suppliers", purchases: "/api/purchases", returns: "/api/bottle-returns", damaged: "/api/damaged-stock", deliveries: "/api/deliveries", shifts: "/api/shifts", expenses: "/api/expenses" };
   const load = () => {
-    api(endpoints[tab]).then(setData).catch(() => setData([]));
-    api("/api/products").then(setProducts).catch(() => setProducts([]));
-    api("/api/suppliers").then(setSuppliers).catch(() => setSuppliers([]));
+    api<OperationRecord[]>(endpoints[tab]).then(setData).catch(() => setData([]));
+    api<Product[]>("/api/products").then(setProducts).catch(() => setProducts([]));
+    api<Array<{ id: number; name: string }>>("/api/suppliers").then(setSuppliers).catch(() => setSuppliers([]));
   };
   useEffect(load, [tab]);
-  const submit = async (event) => {
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    let body = form;
+    let body: object = form;
     if (tab === "purchases") body = { supplier_id: Number(form.supplier_id), receipt_reference: form.receipt_reference, items: [{ product_id: Number(form.product_id), counted_quantity: Number(form.quantity), damaged_quantity: Number(form.damaged_quantity || 0), unit_cost: Number(form.unit_cost) }] };
     if (tab === "damaged") body = { location: form.location || "warehouse", product_id: Number(form.product_id), quantity: Number(form.quantity), reason: form.reason, unit_cost: Number(form.unit_cost) };
     if (tab === "returns") body = { product_id: Number(form.product_id), quantity: Number(form.quantity), receipt_reference: form.receipt_reference };
@@ -364,14 +471,14 @@ function Operations() {
     if (tab === "shifts") body = { location: form.location || "store", actual_cash: Number(form.actual_cash), inventory_mismatch: Number(form.inventory_mismatch || 0) };
     if (tab === "expenses") body = { location: form.location || "store", purpose: form.purpose, amount: Number(form.amount) };
     try {
-      await api(endpoints[tab], { method: "POST", body: JSON.stringify(body) });
+      await api<unknown>(endpoints[tab], { method: "POST", body: JSON.stringify(body) });
       setMessage("Record saved.");
       setForm({});
       load();
-    } catch (err) { setMessage(err.message); }
+    } catch (err) { setMessage(errorMessage(err)); }
   };
-  const tabs = [["customers","Customers"],["suppliers","Suppliers"],["purchases","Stock-in"],["returns","Bottle refunds"],["damaged","Damaged"],["deliveries","Deliveries"],["shifts","Shift close"],["expenses","Petty cash"]];
-  const headers = {
+  const tabs: Array<[OperationTab, string]> = [["customers","Customers"],["suppliers","Suppliers"],["purchases","Stock-in"],["returns","Bottle refunds"],["damaged","Damaged"],["deliveries","Deliveries"],["shifts","Shift close"],["expenses","Petty cash"]];
+  const headers: Record<OperationTab, string[]> = {
     customers: ["Name","Phone","Suki discount"], suppliers: ["Name","Contact"], purchases: ["Supplier","Reference","Status","Cost"],
     returns: ["Location","Product","Quantity","Refund","Receipt ID"], damaged: ["Location","Product","Quantity","Cost"], deliveries: ["Customer","Destination","Driver","Status"],
     shifts: ["Location","Expected","Actual","Status","Discrepancy"], expenses: ["Location","Purpose","Amount"]
@@ -386,8 +493,8 @@ function Operations() {
     if (tab === "shifts") return [d.location,`₱${d.expected_cash}`,`₱${d.actual_cash}`,d.status,`₱${d.cash_discrepancy}`];
     return [d.location,d.purpose,`₱${d.amount}`];
   });
-  const input = (name, label, type = "text", options = null) => (
-    <label>{label}{options ? <select value={form[name] || ""} onChange={(e) => setForm({ ...form, [name]: e.target.value })}><option value="">Select</option>{options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select> : <input type={type} value={form[name] || ""} onChange={(e) => setForm({ ...form, [name]: e.target.value })} />}</label>
+  const input = (name: string, label: string, type = "text", options: SelectOption[] | null = null) => (
+    <label>{label}{options ? <select value={String(form[name] ?? "")} onChange={(e) => setForm({ ...form, [name]: e.target.value })}><option value="">Select</option>{options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select> : <input type={type} value={String(form[name] ?? "")} onChange={(e) => setForm({ ...form, [name]: e.target.value })} />}</label>
   );
   return (
     <section>
@@ -399,9 +506,9 @@ function Operations() {
           {tab === "suppliers" && <>{input("name","Supplier name")}{input("contact","Contact")}</>}
           {tab === "purchases" && <>{input("supplier_id","Supplier","text",suppliers.map((s) => ({ value: s.id, label: s.name })))}{input("receipt_reference","Receipt reference")}{input("product_id","Product","text",products.map((p) => ({ value: p.id, label: p.name })))}{input("quantity","Counted quantity","number")}{input("damaged_quantity","Damaged quantity","number")}{input("unit_cost","Unit cost","number")}</>}
           {tab === "returns" && <>
-            <label>Receipt / sale ID<input required type="number" min="1" step="1" value={form.receipt_reference || ""} onChange={(e) => setForm({ ...form, receipt_reference: e.target.value })} /></label>
-            <label>Product on receipt<select required value={form.product_id || ""} onChange={(e) => setForm({ ...form, product_id: e.target.value })}><option value="">Select product</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-            <label>Bottle quantity<input required type="number" min="1" step="1" value={form.quantity || ""} onChange={(e) => setForm({ ...form, quantity: e.target.value })} /></label>
+            <label>Receipt / sale ID<input required type="number" min="1" step="1" value={String(form.receipt_reference || "")} onChange={(e) => setForm({ ...form, receipt_reference: e.target.value })} /></label>
+            <label>Product on receipt<select required value={String(form.product_id || "")} onChange={(e) => setForm({ ...form, product_id: e.target.value })}><option value="">Select product</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+            <label>Bottle quantity<input required type="number" min="1" step="1" value={String(form.quantity || "")} onChange={(e) => setForm({ ...form, quantity: e.target.value })} /></label>
           </>}
           {tab === "damaged" && <>{input("location","Location","text",[["warehouse","warehouse"],["store","store"]].map(([value,label]) => ({ value,label })))}{input("product_id","Product","text",products.map((p) => ({ value: p.id, label: p.name })))}{input("quantity","Quantity","number")}{input("reason","Reason")}{input("unit_cost","Unit cost","number")}</>}
           {tab === "deliveries" && <>{input("customer_name","Customer")}{input("destination","Destination")}{input("driver_name","Driver")}{input("sale_id","Sale ID","number")}<label><input type="checkbox" checked={form.confirm === true} onChange={(e) => setForm({ ...form, confirm: e.target.checked })} /> Confirm completed</label></>}
@@ -417,7 +524,7 @@ function Operations() {
 
 function Reports() {
   const today = new Date();
-  const toDateInput = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  const toDateInput = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
   const initialFilters = {
     start_date: toDateInput(new Date(today.getFullYear(), today.getMonth(), 1)),
     end_date: toDateInput(today),
@@ -425,7 +532,7 @@ function Reports() {
   };
   const [filters, setFilters] = useState(initialFilters);
   const [appliedFilters, setAppliedFilters] = useState(initialFilters);
-  const [report, setReport] = useState(null);
+  const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   useEffect(() => {
@@ -433,9 +540,9 @@ function Reports() {
     setLoading(true);
     setReport(null);
     setError("");
-    api(`/api/reports?${new URLSearchParams(appliedFilters)}`)
+    api<Report>(`/api/reports?${new URLSearchParams(appliedFilters)}`)
       .then((result) => { if (active) setReport(result); })
-      .catch((err) => { if (active) { setReport(null); setError(err.message); } })
+      .catch((err: unknown) => { if (active) { setReport(null); setError(errorMessage(err)); } })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [appliedFilters]);
@@ -488,17 +595,17 @@ function Reports() {
 }
 
 function UserManagement() {
-  const [users, setUsers] = useState([]);
+  const [users, setUsers] = useState<User[]>([]);
   const [form, setForm] = useState({ name: "", username: "", password: "", role: "store_cashier" });
   const [message, setMessage] = useState("");
-  const load = () => api("/api/users").then(setUsers).catch(() => setUsers([]));
-  useEffect(load, []);
-  const create = async (event) => {
+  const load = () => api<User[]>("/api/users").then(setUsers).catch(() => setUsers([]));
+  useEffect(() => { void load(); }, []);
+  const create = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    try { await api("/api/users", { method: "POST", body: JSON.stringify(form) }); setMessage("Account created."); setForm({ name: "", username: "", password: "", role: "store_cashier" }); load(); } catch (err) { setMessage(err.message); }
+    try { await api<unknown>("/api/users", { method: "POST", body: JSON.stringify(form) }); setMessage("Account created."); setForm({ name: "", username: "", password: "", role: "store_cashier" }); load(); } catch (err) { setMessage(errorMessage(err)); }
   };
-  const updateStatus = async (id, active) => {
-    await api("/api/users", { method: "PUT", body: JSON.stringify({ id, active }) });
+  const updateStatus = async (id: number, active: boolean) => {
+    await api<unknown>("/api/users", { method: "PUT", body: JSON.stringify({ id, active }) });
     load();
   };
   return (
@@ -515,7 +622,7 @@ function UserManagement() {
   );
 }
 
-function DataTable({ headers, rows }) {
+function DataTable({ headers, rows }: { headers: string[]; rows: ReactNode[][] }) {
   if (!rows.length) return <p className="empty">No records yet.</p>;
   return <div className="table-wrap"><table><thead><tr>{headers.map((h) => <th key={h}>{h}</th>)}</tr></thead><tbody>{rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>)}</tbody></table></div>;
 }
@@ -526,10 +633,10 @@ const navItems = [
 ];
 
 function App() {
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState<User | null>(null);
   const [page, setPage] = useState("dashboard");
   useEffect(() => {
-    if (localStorage.getItem("mixwise_token")) api("/api/me").then(setUser).catch(() => localStorage.removeItem("mixwise_token"));
+    if (localStorage.getItem("mixwise_token")) api<User>("/api/me").then(setUser).catch(() => localStorage.removeItem("mixwise_token"));
   }, []);
   if (!user) return <Login onLogin={setUser} />;
   const logout = () => { localStorage.removeItem("mixwise_token"); setUser(null); };

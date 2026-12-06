@@ -4,7 +4,7 @@ Integrated sales, inventory, reconciliation, and payroll system for Mixwise Mark
 
 ## Stack
 
-- Next.js App Router with a TypeScript entry, Tailwind CSS, and shadcn/ui setup; legacy client screens remain JavaScript during the staged migration
+- Next.js App Router with TypeScript client screens, Tailwind CSS, and shadcn/ui setup
 - Gin-routed Go API with SQLC-generated authentication, product, dashboard, operational list, filtered report, and workflow queries; sales, purchase receiving, stock transfers, receipt-validated bottle returns, damaged-stock adjustments, cash-advance decisions, payroll repayment, and attendance clock-out use SQLC queries bound to their existing transactions
 - PostgreSQL
 - Docker Compose
@@ -12,6 +12,8 @@ Integrated sales, inventory, reconciliation, and payroll system for Mixwise Mark
 ## SQLC query generation
 
 From `backend`, run `go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 generate`. Keep SQL definitions in `queries` and generated Go code in `internal/db`.
+
+From `frontend`, run `npm run typecheck` to validate the TypeScript application.
 
 ## Run locally
 
