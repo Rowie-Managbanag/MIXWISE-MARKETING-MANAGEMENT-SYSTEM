@@ -17,6 +17,7 @@ SELECT
     name,
     COALESCE(phone, '') AS phone,
     suki_discount::double precision AS suki_discount,
+    suki_status,
     active
 FROM customers
 WHERE active = true
@@ -28,6 +29,7 @@ type ListActiveCustomersRow struct {
 	Name         string  `json:"name"`
 	Phone        string  `json:"phone"`
 	SukiDiscount float64 `json:"suki_discount"`
+	SukiStatus   string  `json:"suki_status"`
 	Active       bool    `json:"active"`
 }
 
@@ -45,6 +47,7 @@ func (q *Queries) ListActiveCustomers(ctx context.Context) ([]ListActiveCustomer
 			&i.Name,
 			&i.Phone,
 			&i.SukiDiscount,
+			&i.SukiStatus,
 			&i.Active,
 		); err != nil {
 			return nil, err

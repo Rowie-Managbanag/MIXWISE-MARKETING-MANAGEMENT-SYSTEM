@@ -1502,6 +1502,16 @@ func (s *Server) users(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func customerSukiStatus(role string, discount float64) string {
+	if discount == 0 {
+		return "standard"
+	}
+	if role == "owner" {
+		return "approved"
+	}
+	return "pending"
+}
+
 func (s *Server) customers(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		rows, err := s.queries.ListActiveCustomers(r.Context())
@@ -1513,7 +1523,8 @@ func (s *Server) customers(w http.ResponseWriter, r *http.Request) {
 		for _, customer := range rows {
 			items = append(items, map[string]any{
 				"id": customer.ID, "name": customer.Name, "phone": customer.Phone,
-				"suki_discount": customer.SukiDiscount, "active": customer.Active,
+				"suki_discount": customer.SukiDiscount, "suki_status": customer.SukiStatus,
+				"active": customer.Active,
 			})
 		}
 		writeJSON(w, 200, items)
@@ -1525,20 +1536,64 @@ func (s *Server) customers(w http.ResponseWriter, r *http.Request) {
 			Phone        string  `json:"phone"`
 			SukiDiscount float64 `json:"suki_discount"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Name == "" {
-			writeJSON(w, 400, map[string]string{"error": "name is required"})
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil ||
+			strings.TrimSpace(input.Name) == "" || input.SukiDiscount < 0 || input.SukiDiscount > 100 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name and a Suki discount from 0 to 100 are required"})
 			return
 		}
+		claims, ok := claimsFromRequest(r, s.secret)
+		if !ok {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		status := customerSukiStatus(claims.Role, input.SukiDiscount)
 		var id int64
 		id, err := s.queries.CreateCustomer(r.Context(), dbgen.CreateCustomerParams{
-			Name: input.Name, Phone: input.Phone, SukiDiscount: input.SukiDiscount,
+			Name: strings.TrimSpace(input.Name), Phone: strings.TrimSpace(input.Phone),
+			SukiDiscount: input.SukiDiscount, SukiStatus: status,
 		})
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		s.audit(r, "created", "customer", id, "suki customer profile created")
-		writeJSON(w, 201, map[string]any{"id": id})
+		s.audit(r, "created", "customer", id, "customer profile created with Suki status "+status)
+		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "suki_status": status})
+		return
+	}
+	if r.Method == http.MethodPut {
+		claims, ok := claimsFromRequest(r, s.secret)
+		if !ok || claims.Role != "owner" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the owner can approve Suki pricing"})
+			return
+		}
+		var input struct {
+			ID           int64   `json:"id"`
+			SukiDiscount float64 `json:"suki_discount"`
+			SukiStatus   string  `json:"suki_status"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil ||
+			input.ID <= 0 || input.SukiDiscount < 0 || input.SukiDiscount > 100 ||
+			(input.SukiStatus != "approved" && input.SukiStatus != "standard") ||
+			(input.SukiStatus == "approved" && input.SukiDiscount == 0) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "valid customer, Suki status, and discount are required"})
+			return
+		}
+		if input.SukiStatus == "standard" {
+			input.SukiDiscount = 0
+		}
+		id, err := s.queries.UpdateCustomerSuki(r.Context(), dbgen.UpdateCustomerSukiParams{
+			ID: input.ID, SukiDiscount: input.SukiDiscount, SukiStatus: input.SukiStatus,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "customer not found"})
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update Suki pricing"})
+			return
+		}
+		s.audit(r, "updated", "customer", id, "Suki pricing set to "+input.SukiStatus)
+		writeJSON(w, http.StatusOK, map[string]string{"message": "Suki pricing updated"})
 		return
 	}
 	writeJSON(w, 405, map[string]string{"error": "method not allowed"})
@@ -1947,28 +2002,58 @@ func (s *Server) deliveries(w http.ResponseWriter, r *http.Request) {
 			CustomerName string `json:"customer_name"`
 			Destination  string `json:"destination"`
 			DriverName   string `json:"driver_name"`
-			Confirm      bool   `json:"confirm"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-			writeJSON(w, 400, map[string]string{"error": "invalid request"})
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil ||
+			input.SaleID <= 0 || strings.TrimSpace(input.CustomerName) == "" ||
+			strings.TrimSpace(input.Destination) == "" || strings.TrimSpace(input.DriverName) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "sale, customer, destination, and driver details are required"})
 			return
-		}
-		claims, _ := claimsFromRequest(r, s.secret)
-		status := "pending"
-		if input.Confirm {
-			status = "completed"
 		}
 		var id int64
 		id, err := s.queries.CreateDelivery(r.Context(), dbgen.CreateDeliveryParams{
-			SaleID: input.SaleID, CustomerName: input.CustomerName, Destination: input.Destination,
-			DriverName: input.DriverName, Status: status, ConfirmedBy: claims.UserID,
+			SaleID: input.SaleID, CustomerName: strings.TrimSpace(input.CustomerName),
+			Destination: strings.TrimSpace(input.Destination), DriverName: strings.TrimSpace(input.DriverName),
 		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "completed sale not found"})
+			return
+		}
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		s.audit(r, status, "delivery", id, "delivery record updated")
-		writeJSON(w, 201, map[string]any{"id": id, "status": status})
+		s.audit(r, "created", "delivery", id, "delivery scheduled")
+		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "status": "pending"})
+		return
+	}
+	if r.Method == http.MethodPut {
+		claims, ok := claimsFromRequest(r, s.secret)
+		if !ok || (claims.Role != "owner" && claims.Role != "warehouse_cashier") {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "only warehouse staff can update deliveries"})
+			return
+		}
+		var input struct {
+			ID     int64  `json:"id"`
+			Status string `json:"status"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil ||
+			input.ID <= 0 || (input.Status != "dispatched" && input.Status != "completed") {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "valid delivery and next status are required"})
+			return
+		}
+		id, err := s.queries.UpdateDeliveryStatus(r.Context(), dbgen.UpdateDeliveryStatusParams{
+			ID: input.ID, Status: input.Status, ConfirmedBy: claims.UserID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "delivery is missing or cannot transition to that status"})
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update delivery status"})
+			return
+		}
+		s.audit(r, input.Status, "delivery", id, "delivery status updated")
+		writeJSON(w, http.StatusOK, map[string]string{"status": input.Status})
 		return
 	}
 	writeJSON(w, 405, map[string]string{"error": "method not allowed"})

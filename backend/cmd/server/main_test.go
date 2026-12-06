@@ -71,6 +71,26 @@ func TestHealth(t *testing.T) {
 	}
 }
 
+func TestCustomerSukiStatusRequiresOwnerApproval(t *testing.T) {
+	tests := []struct {
+		name     string
+		role     string
+		discount float64
+		want     string
+	}{
+		{name: "no requested discount", role: "warehouse_cashier", discount: 0, want: "standard"},
+		{name: "cashier request waits for owner", role: "warehouse_cashier", discount: 12.5, want: "pending"},
+		{name: "owner may approve directly", role: "owner", discount: 12.5, want: "approved"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := customerSukiStatus(test.role, test.discount); got != test.want {
+				t.Fatalf("customerSukiStatus(%q, %v) = %q, want %q", test.role, test.discount, got, test.want)
+			}
+		})
+	}
+}
+
 func TestRequireRoleAllowsOwner(t *testing.T) {
 	secret := []byte("test-secret")
 	server := &Server{secret: secret}

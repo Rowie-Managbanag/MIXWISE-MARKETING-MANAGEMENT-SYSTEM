@@ -121,11 +121,12 @@ func (q *Queries) CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) 
 }
 
 const createCustomer = `-- name: CreateCustomer :one
-INSERT INTO customers (name, phone, suki_discount)
+INSERT INTO customers (name, phone, suki_discount, suki_status)
 VALUES (
     $1,
     $2::text,
-    $3::double precision::numeric
+    $3::double precision::numeric,
+    $4::text
 )
 RETURNING id
 `
@@ -134,10 +135,16 @@ type CreateCustomerParams struct {
 	Name         string  `json:"name"`
 	Phone        string  `json:"phone"`
 	SukiDiscount float64 `json:"suki_discount"`
+	SukiStatus   string  `json:"suki_status"`
 }
 
 func (q *Queries) CreateCustomer(ctx context.Context, arg CreateCustomerParams) (int64, error) {
-	row := q.db.QueryRow(ctx, createCustomer, arg.Name, arg.Phone, arg.SukiDiscount)
+	row := q.db.QueryRow(ctx, createCustomer,
+		arg.Name,
+		arg.Phone,
+		arg.SukiDiscount,
+		arg.SukiStatus,
+	)
 	var id int64
 	err := row.Scan(&id)
 	return id, err
@@ -191,42 +198,32 @@ INSERT INTO deliveries (
     sale_id,
     customer_name,
     destination,
-    driver_name,
-    status,
-    dispatched_at,
-    confirmed_at,
-    confirmed_by
+    driver_name
 )
-VALUES (
-    $1::bigint,
+SELECT
+    sales.id,
+    $1::text,
     $2::text,
-    $3::text,
-    $4::text,
-    $5,
-    NOW(),
-    CASE WHEN $5 = 'completed' THEN NOW() ELSE NULL END,
-    $6::bigint
-)
+    $3::text
+FROM sales
+WHERE sales.id = $4::bigint
+  AND sales.status = 'completed'
 RETURNING id
 `
 
 type CreateDeliveryParams struct {
-	SaleID       int64  `json:"sale_id"`
 	CustomerName string `json:"customer_name"`
 	Destination  string `json:"destination"`
 	DriverName   string `json:"driver_name"`
-	Status       string `json:"status"`
-	ConfirmedBy  int64  `json:"confirmed_by"`
+	SaleID       int64  `json:"sale_id"`
 }
 
 func (q *Queries) CreateDelivery(ctx context.Context, arg CreateDeliveryParams) (int64, error) {
 	row := q.db.QueryRow(ctx, createDelivery,
-		arg.SaleID,
 		arg.CustomerName,
 		arg.Destination,
 		arg.DriverName,
-		arg.Status,
-		arg.ConfirmedBy,
+		arg.SaleID,
 	)
 	var id int64
 	err := row.Scan(&id)
@@ -604,6 +601,65 @@ DO UPDATE SET time_in = COALESCE(attendance.time_in, EXCLUDED.time_in)
 func (q *Queries) RecordAttendance(ctx context.Context, employeeID int64) error {
 	_, err := q.db.Exec(ctx, recordAttendance, employeeID)
 	return err
+}
+
+const updateCustomerSuki = `-- name: UpdateCustomerSuki :one
+UPDATE customers
+SET
+    suki_discount = $1::double precision::numeric,
+    suki_status = $2::text
+WHERE id = $3::bigint
+RETURNING id
+`
+
+type UpdateCustomerSukiParams struct {
+	SukiDiscount float64 `json:"suki_discount"`
+	SukiStatus   string  `json:"suki_status"`
+	ID           int64   `json:"id"`
+}
+
+func (q *Queries) UpdateCustomerSuki(ctx context.Context, arg UpdateCustomerSukiParams) (int64, error) {
+	row := q.db.QueryRow(ctx, updateCustomerSuki, arg.SukiDiscount, arg.SukiStatus, arg.ID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const updateDeliveryStatus = `-- name: UpdateDeliveryStatus :one
+UPDATE deliveries
+SET
+    status = $1::text,
+    dispatched_at = CASE
+        WHEN $1 = 'dispatched' THEN NOW()
+        ELSE dispatched_at
+    END,
+    confirmed_at = CASE
+        WHEN $1 = 'completed' THEN NOW()
+        ELSE confirmed_at
+    END,
+    confirmed_by = CASE
+        WHEN $1 = 'completed' THEN $2::bigint
+        ELSE confirmed_by
+    END
+WHERE id = $3::bigint
+  AND (
+      (status = 'pending' AND $1 = 'dispatched')
+      OR (status = 'dispatched' AND $1 = 'completed')
+  )
+RETURNING id
+`
+
+type UpdateDeliveryStatusParams struct {
+	Status      string `json:"status"`
+	ConfirmedBy int64  `json:"confirmed_by"`
+	ID          int64  `json:"id"`
+}
+
+func (q *Queries) UpdateDeliveryStatus(ctx context.Context, arg UpdateDeliveryStatusParams) (int64, error) {
+	row := q.db.QueryRow(ctx, updateDeliveryStatus, arg.Status, arg.ConfirmedBy, arg.ID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const updateSupplier = `-- name: UpdateSupplier :execrows

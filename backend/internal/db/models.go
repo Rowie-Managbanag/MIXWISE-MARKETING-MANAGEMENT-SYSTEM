@@ -66,6 +66,7 @@ type Customer struct {
 	Phone        pgtype.Text    `json:"phone"`
 	SukiDiscount pgtype.Numeric `json:"suki_discount"`
 	Active       bool           `json:"active"`
+	SukiStatus   string         `json:"suki_status"`
 }
 
 type DamagedStock struct {

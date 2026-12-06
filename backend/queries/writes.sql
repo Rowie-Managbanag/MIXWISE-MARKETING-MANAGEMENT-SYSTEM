@@ -41,22 +41,39 @@ INSERT INTO deliveries (
     sale_id,
     customer_name,
     destination,
-    driver_name,
-    status,
-    dispatched_at,
-    confirmed_at,
-    confirmed_by
+    driver_name
 )
-VALUES (
-    sqlc.arg(sale_id)::bigint,
+SELECT
+    sales.id,
     sqlc.arg(customer_name)::text,
     sqlc.arg(destination)::text,
-    sqlc.arg(driver_name)::text,
-    sqlc.arg(status),
-    NOW(),
-    CASE WHEN sqlc.arg(status) = 'completed' THEN NOW() ELSE NULL END,
-    sqlc.arg(confirmed_by)::bigint
-)
+    sqlc.arg(driver_name)::text
+FROM sales
+WHERE sales.id = sqlc.arg(sale_id)::bigint
+  AND sales.status = 'completed'
+RETURNING id;
+
+-- name: UpdateDeliveryStatus :one
+UPDATE deliveries
+SET
+    status = sqlc.arg(status)::text,
+    dispatched_at = CASE
+        WHEN sqlc.arg(status) = 'dispatched' THEN NOW()
+        ELSE dispatched_at
+    END,
+    confirmed_at = CASE
+        WHEN sqlc.arg(status) = 'completed' THEN NOW()
+        ELSE confirmed_at
+    END,
+    confirmed_by = CASE
+        WHEN sqlc.arg(status) = 'completed' THEN sqlc.arg(confirmed_by)::bigint
+        ELSE confirmed_by
+    END
+WHERE id = sqlc.arg(id)::bigint
+  AND (
+      (status = 'pending' AND sqlc.arg(status) = 'dispatched')
+      OR (status = 'dispatched' AND sqlc.arg(status) = 'completed')
+  )
 RETURNING id;
 
 -- name: EnsureOwner :exec
@@ -108,12 +125,21 @@ SET active = sqlc.arg(active)
 WHERE id = sqlc.arg(id);
 
 -- name: CreateCustomer :one
-INSERT INTO customers (name, phone, suki_discount)
+INSERT INTO customers (name, phone, suki_discount, suki_status)
 VALUES (
     sqlc.arg(name),
     sqlc.arg(phone)::text,
-    sqlc.arg(suki_discount)::double precision::numeric
+    sqlc.arg(suki_discount)::double precision::numeric,
+    sqlc.arg(suki_status)::text
 )
+RETURNING id;
+
+-- name: UpdateCustomerSuki :one
+UPDATE customers
+SET
+    suki_discount = sqlc.arg(suki_discount)::double precision::numeric,
+    suki_status = sqlc.arg(suki_status)::text
+WHERE id = sqlc.arg(id)::bigint
 RETURNING id;
 
 -- name: GetTodayLocationSales :one

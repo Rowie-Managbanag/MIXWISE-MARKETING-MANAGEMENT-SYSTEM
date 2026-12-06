@@ -101,6 +101,7 @@ button:hover { background: #164936; }
 .grid-form { grid-template-columns: repeat(2, minmax(0,1fr)); }
 .grid-form button { grid-column: 1 / -1; }
 .form-message { color: #346a54; font-size: 13px; }
+.form-hint { grid-column: 1 / -1; margin: -8px 0 0; color: #71827c; font-size: 12px; }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; }
 th { padding: 10px 12px; color: #7b8a85; background: #f5f8f6; text-align: left; font-size: 12px; text-transform: uppercase; }

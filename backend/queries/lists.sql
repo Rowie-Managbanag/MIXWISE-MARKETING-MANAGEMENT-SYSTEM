@@ -31,6 +31,7 @@ SELECT
     name,
     COALESCE(phone, '') AS phone,
     suki_discount::double precision AS suki_discount,
+    suki_status,
     active
 FROM customers
 WHERE active = true

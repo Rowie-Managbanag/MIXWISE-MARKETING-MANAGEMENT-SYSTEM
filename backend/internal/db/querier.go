@@ -95,6 +95,8 @@ type Querier interface {
 	ReleaseWarehouseInventory(ctx context.Context, arg ReleaseWarehouseInventoryParams) (int32, error)
 	SetEmployeeWageBalance(ctx context.Context, arg SetEmployeeWageBalanceParams) error
 	UpdateAdvanceRepayment(ctx context.Context, arg UpdateAdvanceRepaymentParams) error
+	UpdateCustomerSuki(ctx context.Context, arg UpdateCustomerSukiParams) (int64, error)
+	UpdateDeliveryStatus(ctx context.Context, arg UpdateDeliveryStatusParams) (int64, error)
 	UpdateInventoryForSale(ctx context.Context, arg UpdateInventoryForSaleParams) error
 	UpdateProductPrices(ctx context.Context, arg UpdateProductPricesParams) error
 	UpdateSupplier(ctx context.Context, arg UpdateSupplierParams) (int64, error)

@@ -39,7 +39,8 @@ WHERE i.location = 'warehouse'
 SELECT suki_discount::double precision AS suki_discount
 FROM customers
 WHERE id = sqlc.arg(customer_id)::bigint
-  AND active = true;
+  AND active = true
+  AND suki_status = 'approved';
 
 -- name: UpdateInventoryForSale :exec
 UPDATE inventory

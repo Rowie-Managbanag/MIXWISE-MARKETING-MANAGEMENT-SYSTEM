@@ -118,6 +118,7 @@ SELECT suki_discount::double precision AS suki_discount
 FROM customers
 WHERE id = $1::bigint
   AND active = true
+  AND suki_status = 'approved'
 `
 
 func (q *Queries) GetActiveCustomerDiscount(ctx context.Context, customerID int64) (float64, error) {
