@@ -255,7 +255,7 @@ function Sales() {
   );
 }
 
-function Payroll() {
+function Payroll({ user }) {
   const [employees, setEmployees] = useState([]);
   const [advances, setAdvances] = useState([]);
   const [payouts, setPayouts] = useState([]);
@@ -277,6 +277,30 @@ function Payroll() {
       load();
     } catch (err) { setMessage(err.message); }
   };
+  const canDisburseAdvances = ["owner", "warehouse_cashier", "store_cashier"].includes(user.role);
+  const advanceRows = advances.map((advance) => {
+    const actions = [];
+    if (advance.status === "pending" && user.role === "owner") {
+      actions.push(<button key="approve" type="button" onClick={() => submit(`/api/advances/${advance.id}/approve`, {}, "Cash advance approved.")}>Approve</button>);
+      actions.push(<button key="reject" type="button" onClick={() => submit(`/api/advances/${advance.id}/reject`, { reason: "" }, "Cash advance rejected.")}>Reject</button>);
+    }
+    if (advance.status === "approved" && canDisburseAdvances) {
+      actions.push(<button key="disburse" type="button" onClick={() => submit(`/api/advances/${advance.id}/disburse`, {}, "Cash advance disbursed.")}>Disburse</button>);
+    }
+    const status = advance.status === "rejected" && advance.rejection_reason
+      ? `${advance.status}: ${advance.rejection_reason}`
+      : advance.status;
+    return [
+      advance.employee,
+      `₱${Number(advance.amount).toLocaleString()}`,
+      `₱${Math.max(Number(advance.amount) - Number(advance.repaid_amount), 0).toLocaleString()}`,
+      status,
+      advance.requested_by || "—",
+      advance.approved_by || "—",
+      advance.disbursed_by || "—",
+      actions.length ? <div className="table-actions">{actions}</div> : "—",
+    ];
+  });
   return (
     <section>
       <div className="page-heading"><div><p className="eyebrow">Workforce</p><h1>Payroll</h1></div></div>
@@ -296,18 +320,19 @@ function Payroll() {
           <label><input type="checkbox" checked={attendanceForm.half_day} onChange={(e) => setAttendanceForm({ ...attendanceForm, half_day: e.target.checked })} /> Half day</label>
           <button type="submit">Save attendance</button>
         </form></article>
-        <article className="panel"><h2>Cash advance</h2><form className="grid-form" onSubmit={(e) => { e.preventDefault(); submit("/api/advances", { employee_id: Number(advanceForm.employee_id), amount: Number(advanceForm.amount) }, "Cash advance recorded."); }}>
+        <article className="panel"><h2>Request cash advance</h2><form className="grid-form" onSubmit={(e) => { e.preventDefault(); submit("/api/advances", { employee_id: Number(advanceForm.employee_id), amount: Number(advanceForm.amount) }, "Cash advance request submitted for approval."); }}>
           <label>Employee<select required value={advanceForm.employee_id} onChange={(e) => setAdvanceForm({ ...advanceForm, employee_id: e.target.value })}><option value="">Select employee</option>{employees.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
-          <label>Amount<input type="number" step="0.01" value={advanceForm.amount} onChange={(e) => setAdvanceForm({ ...advanceForm, amount: e.target.value })} /></label>
-          <button type="submit">Record advance</button>
+          <label>Amount<input required type="number" min="0.01" step="0.01" value={advanceForm.amount} onChange={(e) => setAdvanceForm({ ...advanceForm, amount: e.target.value })} /></label>
+          <button type="submit">Submit request</button>
         </form></article>
       </div>
-      <div className="two-column" style={{ marginTop: "16px" }}>
-        <article className="panel"><h2>Disburse salary</h2><form className="grid-form" onSubmit={(e) => { e.preventDefault(); submit("/api/payroll", { employee_id: Number(payoutForm.employee_id), gross_amount: Number(payoutForm.gross_amount) }, "Salary payout disbursed."); }}>
+      <article className="panel transfer-history"><h2>Cash advance history</h2><DataTable headers={["Employee","Amount","Outstanding","Status","Requested by","Approved by","Disbursed by","Actions"]} rows={advanceRows} /></article>
+      <div className={`two-column ${user.role === "owner" ? "" : "single-column"}`} style={{ marginTop: "16px" }}>
+        {user.role === "owner" && <article className="panel"><h2>Disburse salary</h2><form className="grid-form" onSubmit={(e) => { e.preventDefault(); submit("/api/payroll", { employee_id: Number(payoutForm.employee_id), gross_amount: Number(payoutForm.gross_amount) }, "Salary payout disbursed."); }}>
           <label>Employee<select required value={payoutForm.employee_id} onChange={(e) => setPayoutForm({ ...payoutForm, employee_id: e.target.value })}><option value="">Select employee</option>{employees.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
-          <label>Gross wage<input type="number" step="0.01" value={payoutForm.gross_amount} onChange={(e) => setPayoutForm({ ...payoutForm, gross_amount: e.target.value })} /></label>
+          <label>Gross wages to settle<input required type="number" min="0.01" step="0.01" value={payoutForm.gross_amount} onChange={(e) => setPayoutForm({ ...payoutForm, gross_amount: e.target.value })} /></label>
           <button type="submit">Disburse payout</button>
-        </form></article>
+        </form></article>}
         <article className="panel"><h2>Recent payouts</h2><DataTable headers={["Employee","Gross","Deductions","Net"]} rows={payouts.map((p) => [p.employee,`₱${p.gross_amount}`,`₱${p.advance_deduction}`,`₱${p.net_amount}`])} /></article>
       </div>
       {message && <p className="form-message" style={{ margin: "16px 0" }}>{message}</p>}
@@ -468,7 +493,7 @@ function App() {
         {page === "inventory" && <Inventory user={user} />}
         {page === "products" && <Products />}
         {page === "operations" && <Operations />}
-        {page === "payroll" && <Payroll />}
+        {page === "payroll" && <Payroll user={user} />}
         {page === "reports" && <Reports />}
         {page === "users" && <UserManagement />}
       </main>

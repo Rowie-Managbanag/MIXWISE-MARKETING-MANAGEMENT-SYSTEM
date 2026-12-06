@@ -171,3 +171,110 @@ func TestTransferRolePermissions(t *testing.T) {
 		})
 	}
 }
+
+func TestParseCents(t *testing.T) {
+	tests := []struct {
+		value string
+		want  int64
+		valid bool
+	}{
+		{value: "125", want: 12500, valid: true},
+		{value: "12.3", want: 1230, valid: true},
+		{value: "0.01", want: 1, valid: true},
+		{value: "-0.05", want: -5, valid: true},
+		{value: "1.234", valid: false},
+		{value: "1e3", valid: false},
+		{value: "1,000", valid: false},
+		{value: " 1.00", valid: false},
+		{value: "10000000000.00", valid: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.value, func(t *testing.T) {
+			got, err := parseCents(test.value)
+			if test.valid && (err != nil || got != test.want) {
+				t.Fatalf("parseCents(%q) = %d, %v; want %d", test.value, got, err, test.want)
+			}
+			if !test.valid && err == nil {
+				t.Fatalf("parseCents(%q) unexpectedly succeeded", test.value)
+			}
+		})
+	}
+}
+
+func TestFormatCents(t *testing.T) {
+	tests := []struct {
+		cents int64
+		want  string
+	}{
+		{cents: 0, want: "0.00"},
+		{cents: 5, want: "0.05"},
+		{cents: 1230, want: "12.30"},
+		{cents: -1230, want: "-12.30"},
+	}
+
+	for _, test := range tests {
+		if got := formatCents(test.cents); got != test.want {
+			t.Errorf("formatCents(%d) = %q, want %q", test.cents, got, test.want)
+		}
+	}
+}
+
+func TestCalculatePayrollCents(t *testing.T) {
+	tests := []struct {
+		name                string
+		gross               int64
+		wageBalance         int64
+		outstandingAdvances int64
+		deduction           int64
+		net                 int64
+		remaining           int64
+		valid               bool
+	}{
+		{name: "full payout after advance deduction", gross: 100000, wageBalance: 80000, outstandingAdvances: 20000, deduction: 20000, net: 80000, remaining: 0, valid: true},
+		{name: "partial payout", gross: 30000, wageBalance: 80000, outstandingAdvances: 20000, deduction: 20000, net: 10000, remaining: 70000, valid: true},
+		{name: "advance debt carries until earned", gross: 10000, wageBalance: -10000, outstandingAdvances: 20000, deduction: 10000, net: 0, remaining: -10000, valid: true},
+		{name: "no advance", gross: 30000, wageBalance: 50000, outstandingAdvances: 0, deduction: 0, net: 30000, remaining: 20000, valid: true},
+		{name: "payout exceeds available wages", gross: 10001, wageBalance: -10000, outstandingAdvances: 20000, valid: false},
+		{name: "zero payout", gross: 0, wageBalance: 50000, valid: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			deduction, net, remaining, err := calculatePayrollCents(test.gross, test.wageBalance, test.outstandingAdvances)
+			if test.valid {
+				if err != nil {
+					t.Fatalf("calculatePayrollCents() error = %v", err)
+				}
+				if deduction != test.deduction || net != test.net || remaining != test.remaining {
+					t.Fatalf("calculatePayrollCents() = (%d, %d, %d), want (%d, %d, %d)", deduction, net, remaining, test.deduction, test.net, test.remaining)
+				}
+			} else if err == nil {
+				t.Fatal("calculatePayrollCents() unexpectedly succeeded")
+			}
+		})
+	}
+}
+
+func TestAdvanceRolePermissions(t *testing.T) {
+	tests := []struct {
+		role   string
+		action string
+		allow  bool
+	}{
+		{role: "store_cashier", action: "request", allow: true},
+		{role: "warehouse_cashier", action: "disburse", allow: true},
+		{role: "store_cashier", action: "approve", allow: false},
+		{role: "warehouse_cashier", action: "reject", allow: false},
+		{role: "owner", action: "approve", allow: true},
+		{role: "owner", action: "unknown", allow: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.role+"/"+test.action, func(t *testing.T) {
+			if got := advanceRoleAllowed(test.role, test.action); got != test.allow {
+				t.Fatalf("advanceRoleAllowed(%q, %q) = %t, want %t", test.role, test.action, got, test.allow)
+			}
+		})
+	}
+}
