@@ -45,6 +45,7 @@ Migration `007_inventory_count_audits.sql` creates the audit history for owner-r
 Migration `008_suki_approval.sql` adds owner approval for Suki discounts, preserves existing valid discounts as approved, and normalizes legacy discounts outside the 0–100% range to standard pricing.
 
 Payroll displays recent attendance with time-in/out, worked hours, half-day status, and earned wages for review.
+Only the Owner creates employee profiles; the Owner and cashiers can record their attendance.
 
 For wholesale sales, an approved Suki discount supplies the default unit price. Warehouse cashiers can optionally adjust that price up to the standard wholesale price, but cannot go below the owner-approved discount floor; the actual price and discount are recorded on the sale and receipt.
 

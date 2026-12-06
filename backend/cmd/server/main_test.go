@@ -184,6 +184,20 @@ func TestRequireOneOfRolesAllowsWarehouseCashier(t *testing.T) {
 	}
 }
 
+func TestCashierCannotCreateEmployeeProfiles(t *testing.T) {
+	secret := []byte("test-secret")
+	server := &Server{secret: secret}
+	request := signedStoreRequest(t, secret)
+	request.Method = http.MethodPost
+	response := httptest.NewRecorder()
+
+	server.employees(response, request)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("expected status 403, got %d", response.Code)
+	}
+}
+
 func TestValidTransferItems(t *testing.T) {
 	tests := []struct {
 		name  string

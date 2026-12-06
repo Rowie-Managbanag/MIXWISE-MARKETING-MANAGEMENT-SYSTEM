@@ -1331,17 +1331,29 @@ func (s *Server) employees(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodPost {
+		claims, ok := claimsFromRequest(r, s.secret)
+		if !ok {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		if claims.Role != "owner" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the owner can create employee profiles"})
+			return
+		}
 		var body struct {
 			Name      string  `json:"name"`
 			Role      string  `json:"role"`
 			DailyRate float64 `json:"daily_rate"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			writeJSON(w, 400, map[string]string{"error": "invalid request"})
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil ||
+			strings.TrimSpace(body.Name) == "" ||
+			(body.Role != "laborer" && body.Role != "driver" && body.Role != "saleslady" && body.Role != "cashier") ||
+			body.DailyRate < 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "valid employee name, role, and non-negative daily wage are required"})
 			return
 		}
 		err := s.queries.CreateEmployee(r.Context(), dbgen.CreateEmployeeParams{
-			Name: body.Name, Role: body.Role, DailyRate: body.DailyRate,
+			Name: strings.TrimSpace(body.Name), Role: body.Role, DailyRate: body.DailyRate,
 		})
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})

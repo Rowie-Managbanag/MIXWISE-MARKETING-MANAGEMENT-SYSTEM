@@ -645,13 +645,13 @@ function Payroll({ user }: { user: User }) {
   return (
     <section>
       <div className="page-heading"><div><p className="eyebrow">Workforce</p><h1>Payroll</h1></div></div>
-      <div className="two-column">
-        <article className="panel"><h2>Add employee</h2><form className="grid-form" onSubmit={(e) => { e.preventDefault(); submit("/api/employees", { ...employeeForm, daily_rate: Number(employeeForm.daily_rate) }, "Employee created."); }}>
+      <div className={`two-column ${user.role === "owner" ? "" : "single-column"}`}>
+        {user.role === "owner" && <article className="panel"><h2>Add employee</h2><form className="grid-form" onSubmit={(e) => { e.preventDefault(); submit("/api/employees", { ...employeeForm, daily_rate: Number(employeeForm.daily_rate) }, "Employee created."); }}>
           <label>Name<input required value={employeeForm.name} onChange={(e) => setEmployeeForm({ ...employeeForm, name: e.target.value })} /></label>
           <label>Role<select value={employeeForm.role} onChange={(e) => setEmployeeForm({ ...employeeForm, role: e.target.value })}><option value="laborer">Laborer</option><option value="driver">Truck driver</option><option value="saleslady">Saleslady</option><option value="cashier">Cashier</option></select></label>
           <label>Daily wage<input type="number" step="0.01" value={employeeForm.daily_rate} onChange={(e) => setEmployeeForm({ ...employeeForm, daily_rate: e.target.value })} /></label>
           <button type="submit">Save employee</button>
-        </form></article>
+        </form></article>}
         <article className="panel"><h2>Employees</h2><DataTable headers={["Name","Role","Daily wage","Balance"]} rows={employees.map((e) => [e.name,e.role,`₱${e.daily_rate}`,`₱${e.wage_balance}`])} /></article>
       </div>
       <div className="two-column" style={{ marginTop: "16px" }}>
