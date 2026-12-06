@@ -174,18 +174,24 @@ func (q *Queries) ListPurchaseOrders(ctx context.Context) ([]ListPurchaseOrdersR
 
 const listRecentShifts = `-- name: ListRecentShifts :many
 SELECT
-    id,
-    location,
-    expected_cash::double precision AS expected_cash,
-    actual_cash::double precision AS actual_cash,
-    status,
-    cash_discrepancy::double precision AS cash_discrepancy,
-    inventory_discrepancy::double precision AS inventory_discrepancy,
-    cash_counts::text AS cash_counts,
-    opened_at,
-    closed_at
-FROM shift_records
-ORDER BY opened_at DESC
+    sr.id,
+    sr.location,
+    sr.expected_cash::double precision AS expected_cash,
+    sr.actual_cash::double precision AS actual_cash,
+    sr.status,
+    sr.cash_discrepancy::double precision AS cash_discrepancy,
+    sr.inventory_discrepancy::double precision AS inventory_discrepancy,
+    sr.cash_counts::text AS cash_counts,
+    COALESCE(sr.owner_actual_cash, 0)::double precision AS owner_actual_cash,
+    COALESCE(sr.owner_cash_discrepancy, 0)::double precision AS owner_cash_discrepancy,
+    COALESCE(sr.owner_cash_counts, '{}'::jsonb)::text AS owner_cash_counts,
+    COALESCE(u.name, '') AS owner_audited_by,
+    sr.owner_audited_at,
+    sr.opened_at,
+    sr.closed_at
+FROM shift_records sr
+LEFT JOIN users u ON u.id = sr.owner_audited_by
+ORDER BY sr.opened_at DESC
 LIMIT 100
 `
 
@@ -198,6 +204,11 @@ type ListRecentShiftsRow struct {
 	CashDiscrepancy      float64            `json:"cash_discrepancy"`
 	InventoryDiscrepancy float64            `json:"inventory_discrepancy"`
 	CashCounts           string             `json:"cash_counts"`
+	OwnerActualCash      float64            `json:"owner_actual_cash"`
+	OwnerCashDiscrepancy float64            `json:"owner_cash_discrepancy"`
+	OwnerCashCounts      string             `json:"owner_cash_counts"`
+	OwnerAuditedBy       string             `json:"owner_audited_by"`
+	OwnerAuditedAt       pgtype.Timestamptz `json:"owner_audited_at"`
 	OpenedAt             pgtype.Timestamptz `json:"opened_at"`
 	ClosedAt             pgtype.Timestamptz `json:"closed_at"`
 }
@@ -220,6 +231,11 @@ func (q *Queries) ListRecentShifts(ctx context.Context) ([]ListRecentShiftsRow, 
 			&i.CashDiscrepancy,
 			&i.InventoryDiscrepancy,
 			&i.CashCounts,
+			&i.OwnerActualCash,
+			&i.OwnerCashDiscrepancy,
+			&i.OwnerCashCounts,
+			&i.OwnerAuditedBy,
+			&i.OwnerAuditedAt,
 			&i.OpenedAt,
 			&i.ClosedAt,
 		); err != nil {

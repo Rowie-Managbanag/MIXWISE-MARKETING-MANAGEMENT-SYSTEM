@@ -102,6 +102,7 @@ type Querier interface {
 	MarkStockTransferReleased(ctx context.Context, arg MarkStockTransferReleasedParams) error
 	PurchaseReceiptReferenceExists(ctx context.Context, receiptReference string) (bool, error)
 	RecordAttendance(ctx context.Context, employeeID int64) error
+	RecordOwnerShiftCashAudit(ctx context.Context, arg RecordOwnerShiftCashAuditParams) (RecordOwnerShiftCashAuditRow, error)
 	RejectAdvance(ctx context.Context, arg RejectAdvanceParams) error
 	RejectStockTransfer(ctx context.Context, arg RejectStockTransferParams) error
 	ReleaseWarehouseInventory(ctx context.Context, arg ReleaseWarehouseInventoryParams) (int32, error)

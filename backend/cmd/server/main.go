@@ -326,6 +326,7 @@ func main() {
 	register("/api/damaged-stock", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.damagedStock))))
 	register("/api/deliveries", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.deliveries))))
 	register("/api/shifts", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.shifts))))
+	register("/api/shifts/audit", s.cors(s.requireAuth(s.requireRole("owner", s.auditShiftCash))))
 	register("/api/advances", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.advances))))
 	register("/api/advances/:id/approve", s.cors(s.requireAuth(s.approveAdvance)))
 	register("/api/advances/:id/reject", s.cors(s.requireAuth(s.rejectAdvance)))
@@ -2371,6 +2372,59 @@ func (s *Server) deliveries(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 405, map[string]string{"error": "method not allowed"})
 }
 
+func (s *Server) auditShiftCash(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	var input struct {
+		ShiftID    int64            `json:"shift_id"`
+		CashCounts map[string]int64 `json:"cash_counts"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.ShiftID <= 0 || input.CashCounts == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "closed shift ID and denomination counts are required"})
+		return
+	}
+	actualCents, err := calculateCashCountCents(input.CashCounts)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "cash denomination counts are invalid"})
+		return
+	}
+	cashCounts, err := json.Marshal(input.CashCounts)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not encode owner cash audit"})
+		return
+	}
+	claims, ok := claimsFromRequest(r, s.secret)
+	if !ok || claims.Role != "owner" {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the owner can audit closed shifts"})
+		return
+	}
+	actualCash := float64(actualCents) / 100
+	audit, err := s.queries.RecordOwnerShiftCashAudit(r.Context(), dbgen.RecordOwnerShiftCashAuditParams{
+		OwnerActualCash: actualCash, OwnerCashCounts: cashCounts,
+		OwnerAuditedBy: claims.UserID, ID: input.ShiftID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "only a closed shift can be audited"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save owner cash audit"})
+		return
+	}
+	details := fmt.Sprintf(
+		"owner counted %.2f against expected %.2f; discrepancy %.2f; denomination counts %s",
+		audit.ActualCash, audit.ExpectedCash, audit.Discrepancy, cashCounts,
+	)
+	s.audit(r, "audited", "shift", input.ShiftID, details)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"shift_id": input.ShiftID, "expected_cash": audit.ExpectedCash,
+		"actual_cash": audit.ActualCash, "cash_discrepancy": audit.Discrepancy,
+		"cash_counts": json.RawMessage(cashCounts),
+	})
+}
+
 func (s *Server) shifts(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		rows, err := s.queries.ListRecentShifts(r.Context())
@@ -2380,13 +2434,22 @@ func (s *Server) shifts(w http.ResponseWriter, r *http.Request) {
 		}
 		items := make([]map[string]any, 0, len(rows))
 		for _, shift := range rows {
+			var ownerAuditedAt any
+			if shift.OwnerAuditedAt.Valid {
+				ownerAuditedAt = shift.OwnerAuditedAt.Time.Format(time.RFC3339)
+			}
 			items = append(items, map[string]any{
 				"id": shift.ID, "location": shift.Location, "expected_cash": shift.ExpectedCash,
 				"actual_cash": shift.ActualCash, "status": shift.Status,
-				"cash_discrepancy":      shift.CashDiscrepancy,
-				"inventory_discrepancy": shift.InventoryDiscrepancy,
-				"cash_counts":           json.RawMessage(shift.CashCounts),
-				"opened_at":             shift.OpenedAt, "closed_at": shift.ClosedAt,
+				"cash_discrepancy":       shift.CashDiscrepancy,
+				"inventory_discrepancy":  shift.InventoryDiscrepancy,
+				"cash_counts":            json.RawMessage(shift.CashCounts),
+				"owner_actual_cash":      shift.OwnerActualCash,
+				"owner_cash_discrepancy": shift.OwnerCashDiscrepancy,
+				"owner_cash_counts":      json.RawMessage(shift.OwnerCashCounts),
+				"owner_audited_by":       shift.OwnerAuditedBy,
+				"owner_audited_at":       ownerAuditedAt,
+				"opened_at":              shift.OpenedAt, "closed_at": shift.ClosedAt,
 			})
 		}
 		writeJSON(w, 200, items)

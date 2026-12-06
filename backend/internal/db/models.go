@@ -213,6 +213,11 @@ type ShiftRecord struct {
 	OpenedAt             pgtype.Timestamptz `json:"opened_at"`
 	ClosedAt             pgtype.Timestamptz `json:"closed_at"`
 	CashCounts           []byte             `json:"cash_counts"`
+	OwnerActualCash      pgtype.Numeric     `json:"owner_actual_cash"`
+	OwnerCashDiscrepancy pgtype.Numeric     `json:"owner_cash_discrepancy"`
+	OwnerCashCounts      []byte             `json:"owner_cash_counts"`
+	OwnerAuditedBy       pgtype.Int8        `json:"owner_audited_by"`
+	OwnerAuditedAt       pgtype.Timestamptz `json:"owner_audited_at"`
 }
 
 type StockTransaction struct {

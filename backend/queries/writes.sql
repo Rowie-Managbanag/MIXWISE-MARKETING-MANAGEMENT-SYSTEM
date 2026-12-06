@@ -193,6 +193,19 @@ VALUES (
 )
 RETURNING id;
 
+-- name: RecordOwnerShiftCashAudit :one
+UPDATE shift_records
+SET owner_actual_cash = sqlc.arg(owner_actual_cash)::double precision::numeric,
+    owner_cash_discrepancy = sqlc.arg(owner_actual_cash)::double precision::numeric - expected_cash,
+    owner_cash_counts = sqlc.arg(owner_cash_counts)::jsonb,
+    owner_audited_by = sqlc.arg(owner_audited_by)::bigint,
+    owner_audited_at = NOW()
+WHERE id = sqlc.arg(id)::bigint
+  AND status = 'closed'
+RETURNING expected_cash::double precision AS expected_cash,
+          owner_actual_cash::double precision AS actual_cash,
+          owner_cash_discrepancy::double precision AS discrepancy;
+
 -- name: CreatePurchaseOrder :one
 INSERT INTO purchase_orders (
     supplier_id,

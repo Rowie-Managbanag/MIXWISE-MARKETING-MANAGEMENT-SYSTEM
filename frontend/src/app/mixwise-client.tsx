@@ -214,6 +214,11 @@ const CASH_DENOMINATIONS = [
   { key: "0.01", label: "₱0.01" },
 ];
 
+const emptyCashCounts = () => CASH_DENOMINATIONS.reduce<Record<string, string>>((counts, { key }) => {
+  counts[key] = "0";
+  return counts;
+}, {});
+
 type Report = {
   sales_total: number;
   product_revenue: number;
@@ -735,6 +740,8 @@ function Operations({ user }: { user: User }) {
   }]);
   const [receivingPurchaseId, setReceivingPurchaseId] = useState<number | null>(null);
   const [receivingItems, setReceivingItems] = useState<PurchaseReceiptItemForm[]>([]);
+  const [auditingShiftId, setAuditingShiftId] = useState<number | null>(null);
+  const [ownerAuditCounts, setOwnerAuditCounts] = useState<Record<string, string>>(emptyCashCounts);
   const [editingCustomerId, setEditingCustomerId] = useState<number | null>(null);
   const [editingSupplierId, setEditingSupplierId] = useState<number | null>(null);
   const [message, setMessage] = useState("");
@@ -776,6 +783,27 @@ function Operations({ user }: { user: User }) {
       setMessage("Purchase order approved for restocking.");
       load();
     } catch (err) { setMessage(errorMessage(err)); }
+  };
+  const submitOwnerCashAudit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (auditingShiftId === null) return;
+    try {
+      const result = await api<{ expected_cash: number; actual_cash: number; cash_discrepancy: number }>("/api/shifts/audit", {
+        method: "POST",
+        body: JSON.stringify({
+          shift_id: auditingShiftId,
+          cash_counts: Object.fromEntries(CASH_DENOMINATIONS.map(({ key }) => [key, Number(ownerAuditCounts[key] || 0)])),
+        }),
+      });
+      setMessage(`Owner audit saved. Expected: ₱${result.expected_cash}, recounted: ₱${result.actual_cash}, difference: ₱${result.cash_discrepancy}.`);
+      setAuditingShiftId(null);
+      setOwnerAuditCounts(emptyCashCounts());
+      load();
+    } catch (err) { setMessage(errorMessage(err)); }
+  };
+  const startOwnerCashAudit = (id: number) => {
+    setAuditingShiftId(id);
+    setOwnerAuditCounts(emptyCashCounts());
   };
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -888,7 +916,7 @@ function Operations({ user }: { user: User }) {
     returns: ["Location","Product","Quantity","Refund","Receipt ID"],
     damaged: ["Location","Product","Quantity","Cost"],
     deliveries: ["Sale","Customer","Destination","Driver","Status","Dispatched","Confirmed", ...(user.role === "owner" || user.role === "warehouse_cashier" ? ["Actions"] : [])],
-    shifts: ["Location","Expected","Actual","Cash denomination counts","Status","Discrepancy"], expenses: ["Location","Purpose","Amount"]
+    shifts: ["Location","Expected","Cashier actual","Cashier counts", ...(user.role === "owner" ? ["Owner recount","Owner difference","Owner counts","Audited by","Audited at"] : []), "Status","Discrepancy", ...(user.role === "owner" ? ["Actions"] : [])], expenses: ["Location","Purpose","Amount"]
   };
   const purchaseRows = purchaseOrders.map((order) => {
     const canApprove = user.role === "owner" && order.status === "awaiting_approval";
@@ -937,7 +965,25 @@ function Operations({ user }: { user: User }) {
         ...(canProgress ? [action] : []),
       ];
     }
-    if (tab === "shifts") return [d.location,`₱${d.expected_cash}`,`₱${d.actual_cash}`,JSON.stringify(d.cash_counts),d.status,`₱${d.cash_discrepancy}`];
+    if (tab === "shifts") {
+      const audited = Boolean(d.owner_audited_at);
+      const shiftId = typeof d.id === "number" ? d.id : null;
+      const auditAction = user.role !== "owner" || shiftId === null || d.status !== "closed"
+        ? "—"
+        : <button type="button" onClick={() => startOwnerCashAudit(shiftId)}>{audited ? "Recount cash" : "Owner audit"}</button>;
+      return [
+        d.location, `₱${d.expected_cash}`, `₱${d.actual_cash}`, JSON.stringify(d.cash_counts),
+        ...(user.role === "owner" ? [
+          audited ? `₱${d.owner_actual_cash}` : "—",
+          audited ? `₱${d.owner_cash_discrepancy}` : "—",
+          audited ? JSON.stringify(d.owner_cash_counts) : "—",
+          audited ? d.owner_audited_by : "—",
+          audited ? new Date(String(d.owner_audited_at)).toLocaleString() : "—",
+        ] : []),
+        d.status, `₱${d.cash_discrepancy}`,
+        ...(user.role === "owner" ? [auditAction] : []),
+      ];
+    }
     return [d.location,d.purpose,`₱${d.amount}`];
   });
   const input = (name: string, label: string, type = "text", options: SelectOption[] | null = null) => (
@@ -946,7 +992,16 @@ function Operations({ user }: { user: User }) {
   return (
     <section>
       <div className="page-heading"><div><p className="eyebrow">Operations</p><h1>{tabs.find((t) => t[0] === tab)?.[1]}</h1></div></div>
-      <div className="operation-tabs">{visibleTabs.map(([id,label]) => <button key={id} className={tab === id ? "active" : ""} onClick={() => { setTab(id); setForm({}); setPurchaseItems([{ product_id: "", ordered_quantity: "", unit_cost: "" }]); setReceivingPurchaseId(null); setReceivingItems([]); setEditingCustomerId(null); setEditingSupplierId(null); setMessage(""); }}>{label}</button>)}</div>
+      <div className="operation-tabs">{visibleTabs.map(([id,label]) => <button key={id} className={tab === id ? "active" : ""} onClick={() => { setTab(id); setForm({}); setPurchaseItems([{ product_id: "", ordered_quantity: "", unit_cost: "" }]); setReceivingPurchaseId(null); setReceivingItems([]); setAuditingShiftId(null); setOwnerAuditCounts(emptyCashCounts()); setEditingCustomerId(null); setEditingSupplierId(null); setMessage(""); }}>{label}</button>)}</div>
+      {tab === "shifts" && user.role === "owner" && auditingShiftId !== null && <article className="panel" style={{ marginTop: "16px" }}>
+        <h2>Owner cash audit · Shift #{auditingShiftId}</h2>
+        <p>Count the handed-over cash independently from the cashier’s close count.</p>
+        <form className="grid-form" onSubmit={submitOwnerCashAudit}>
+          {CASH_DENOMINATIONS.map(({ key, label }) => <label key={key}>{label} owner count<input required type="number" min="0" step="1" value={ownerAuditCounts[key]} onChange={(e) => setOwnerAuditCounts({ ...ownerAuditCounts, [key]: e.target.value })} /></label>)}
+          <button type="submit">Save owner audit</button>
+          <button type="button" className="secondary" onClick={() => setAuditingShiftId(null)}>Cancel audit</button>
+        </form>
+      </article>}
       <div className="two-column" style={{ marginTop: "16px" }}>
         <article className="panel"><h2>{tab === "customers" && editingCustomerId !== null ? "Review Suki tier" : tab === "purchases" ? receivingPurchaseId === null ? "Create purchase order" : `Receive purchase order #${receivingPurchaseId}` : "New record"}</h2><form className="grid-form" onSubmit={submit}>
           {tab === "customers" && editingCustomerId === null && <>{input("name","Customer name")}{input("phone","Phone")}<label>Requested Suki discount %<input type="number" min="0" max="100" step="0.01" value={String(form.suki_discount ?? "")} onChange={(e) => setForm({ ...form, suki_discount: e.target.value })} /></label><p className="form-hint">{user.role === "owner" ? "Owner-created Suki discounts are approved immediately." : "Requested discounts use standard wholesale pricing until approved by the owner."}</p></>}

@@ -804,6 +804,45 @@ func (q *Queries) RecordAttendance(ctx context.Context, employeeID int64) error 
 	return err
 }
 
+const recordOwnerShiftCashAudit = `-- name: RecordOwnerShiftCashAudit :one
+UPDATE shift_records
+SET owner_actual_cash = $1::double precision::numeric,
+    owner_cash_discrepancy = $1::double precision::numeric - expected_cash,
+    owner_cash_counts = $2::jsonb,
+    owner_audited_by = $3::bigint,
+    owner_audited_at = NOW()
+WHERE id = $4::bigint
+  AND status = 'closed'
+RETURNING expected_cash::double precision AS expected_cash,
+          owner_actual_cash::double precision AS actual_cash,
+          owner_cash_discrepancy::double precision AS discrepancy
+`
+
+type RecordOwnerShiftCashAuditParams struct {
+	OwnerActualCash float64 `json:"owner_actual_cash"`
+	OwnerCashCounts []byte  `json:"owner_cash_counts"`
+	OwnerAuditedBy  int64   `json:"owner_audited_by"`
+	ID              int64   `json:"id"`
+}
+
+type RecordOwnerShiftCashAuditRow struct {
+	ExpectedCash float64 `json:"expected_cash"`
+	ActualCash   float64 `json:"actual_cash"`
+	Discrepancy  float64 `json:"discrepancy"`
+}
+
+func (q *Queries) RecordOwnerShiftCashAudit(ctx context.Context, arg RecordOwnerShiftCashAuditParams) (RecordOwnerShiftCashAuditRow, error) {
+	row := q.db.QueryRow(ctx, recordOwnerShiftCashAudit,
+		arg.OwnerActualCash,
+		arg.OwnerCashCounts,
+		arg.OwnerAuditedBy,
+		arg.ID,
+	)
+	var i RecordOwnerShiftCashAuditRow
+	err := row.Scan(&i.ExpectedCash, &i.ActualCash, &i.Discrepancy)
+	return i, err
+}
+
 const updateCustomerSuki = `-- name: UpdateCustomerSuki :one
 UPDATE customers
 SET

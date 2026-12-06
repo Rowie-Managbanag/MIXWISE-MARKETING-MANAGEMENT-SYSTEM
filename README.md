@@ -38,6 +38,7 @@ Get-Content .\backend\migrations\007_inventory_count_audits.sql | docker compose
 Get-Content .\backend\migrations\008_suki_approval.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
 Get-Content .\backend\migrations\009_purchase_receipt_quantity.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
 Get-Content .\backend\migrations\010_purchase_order_approval.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
+Get-Content .\backend\migrations\011_owner_shift_cash_audits.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
 ```
 
 Replace the database user and name if they differ from the defaults in `.env`.
@@ -47,6 +48,7 @@ Migration `007_inventory_count_audits.sql` creates the audit history for owner-r
 Migration `008_suki_approval.sql` adds owner approval for Suki discounts, preserves existing valid discounts as approved, and normalizes legacy discounts outside the 0–100% range to standard pricing.
 Migration `009_purchase_receipt_quantity.sql` stores the supplier receipt date and quantity separately from the purchase order and physical count, and backfills existing completed stock-ins.
 Migration `010_purchase_order_approval.sql` moves existing pending purchase orders into the Owner approval state.
+Migration `011_owner_shift_cash_audits.sql` stores the Owner's independent cash recount, denomination counts, discrepancy, auditor, and audit timestamp for closed shifts.
 
 Payroll displays recent attendance with time-in/out, worked hours, half-day status, and earned wages for review.
 Only the Owner creates employee profiles; the Owner and cashiers can record their attendance.
@@ -63,6 +65,7 @@ Bottle refunds require a completed sale ID (the receipt ID) and a product from t
 Warehouse cashiers can create multi-item purchase orders with planned quantities. The Owner must approve restocking before the warehouse cashier can complete stock-in when the supplier delivery arrives. Receiving records the supplier receipt date and reference, and stores the ordered quantity, supplier receipt quantity, and physical count separately; it requires acknowledgment of differences and prevents reuse of a receipt reference. The discrepancy and full received batch cost are retained, including the cost of damaged units; sellable inventory excludes those damaged units.
 
 After checkout, the sales screen displays an itemized receipt with the sale timestamp, products, prices, discounts, bottle deposits, location, and wholesale customer when applicable. Cashiers can print the receipt without printing the rest of the application.
+The Owner can independently recount a closed shift's cash, review the denomination counts and discrepancy against expected cash, and repeat the audit if needed; cashier close counts remain unchanged.
 
 Owner reports can be filtered by inclusive start/end dates and location, then exported as CSV or printed. They include fast- and slow-moving product views, including products with zero sales in the selected period. Payroll costs are not assigned to a location in reports, so location-filtered reports do not calculate estimated profit.
 The estimated operating profit report subtracts purchase spending, accrued attendance wages, and petty expenses from product revenue. Bottle deposits and refunds are reported separately, and purchase spending is only an estimate of cost (not sale-level cost of goods sold).
