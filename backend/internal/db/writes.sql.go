@@ -9,6 +9,29 @@ import (
 	"context"
 )
 
+const createCustomer = `-- name: CreateCustomer :one
+INSERT INTO customers (name, phone, suki_discount)
+VALUES (
+    $1,
+    $2::text,
+    $3::double precision::numeric
+)
+RETURNING id
+`
+
+type CreateCustomerParams struct {
+	Name         string  `json:"name"`
+	Phone        string  `json:"phone"`
+	SukiDiscount float64 `json:"suki_discount"`
+}
+
+func (q *Queries) CreateCustomer(ctx context.Context, arg CreateCustomerParams) (int64, error) {
+	row := q.db.QueryRow(ctx, createCustomer, arg.Name, arg.Phone, arg.SukiDiscount)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const createDelivery = `-- name: CreateDelivery :one
 INSERT INTO deliveries (
     sale_id,
@@ -103,6 +126,55 @@ func (q *Queries) CreatePettyExpense(ctx context.Context, arg CreatePettyExpense
 	return err
 }
 
+const createShiftRecord = `-- name: CreateShiftRecord :one
+INSERT INTO shift_records (
+    location,
+    cashier_id,
+    expected_cash,
+    actual_cash,
+    status,
+    cash_discrepancy,
+    inventory_discrepancy,
+    closed_at
+)
+VALUES (
+    $1,
+    $2::bigint,
+    $3::double precision::numeric,
+    $4::double precision::numeric,
+    $5,
+    $6::double precision::numeric,
+    $7::double precision::numeric,
+    NOW()
+)
+RETURNING id
+`
+
+type CreateShiftRecordParams struct {
+	Location             string  `json:"location"`
+	CashierID            int64   `json:"cashier_id"`
+	ExpectedCash         float64 `json:"expected_cash"`
+	ActualCash           float64 `json:"actual_cash"`
+	Status               string  `json:"status"`
+	CashDiscrepancy      float64 `json:"cash_discrepancy"`
+	InventoryDiscrepancy float64 `json:"inventory_discrepancy"`
+}
+
+func (q *Queries) CreateShiftRecord(ctx context.Context, arg CreateShiftRecordParams) (int64, error) {
+	row := q.db.QueryRow(ctx, createShiftRecord,
+		arg.Location,
+		arg.CashierID,
+		arg.ExpectedCash,
+		arg.ActualCash,
+		arg.Status,
+		arg.CashDiscrepancy,
+		arg.InventoryDiscrepancy,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const createSupplier = `-- name: CreateSupplier :one
 INSERT INTO suppliers (name, contact)
 VALUES ($1, $2::text)
@@ -149,4 +221,87 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (int64, 
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const ensureOwner = `-- name: EnsureOwner :exec
+INSERT INTO users (name, username, password_hash, role)
+VALUES ('System Owner', 'owner', $1, 'owner')
+ON CONFLICT (username) DO UPDATE SET password_hash = EXCLUDED.password_hash
+`
+
+func (q *Queries) EnsureOwner(ctx context.Context, passwordHash string) error {
+	_, err := q.db.Exec(ctx, ensureOwner, passwordHash)
+	return err
+}
+
+const getTodayLocationExpenses = `-- name: GetTodayLocationExpenses :one
+SELECT COALESCE(SUM(amount), 0)::double precision AS total
+FROM petty_expenses
+WHERE location = $1
+  AND created_at::date = CURRENT_DATE
+`
+
+func (q *Queries) GetTodayLocationExpenses(ctx context.Context, location string) (float64, error) {
+	row := q.db.QueryRow(ctx, getTodayLocationExpenses, location)
+	var total float64
+	err := row.Scan(&total)
+	return total, err
+}
+
+const getTodayLocationSales = `-- name: GetTodayLocationSales :one
+SELECT COALESCE(SUM(total), 0)::double precision AS total
+FROM sales
+WHERE location = $1
+  AND created_at::date = CURRENT_DATE
+`
+
+func (q *Queries) GetTodayLocationSales(ctx context.Context, location string) (float64, error) {
+	row := q.db.QueryRow(ctx, getTodayLocationSales, location)
+	var total float64
+	err := row.Scan(&total)
+	return total, err
+}
+
+const recordAttendance = `-- name: RecordAttendance :exec
+INSERT INTO attendance (employee_id, work_date, time_in)
+VALUES ($1::bigint, CURRENT_DATE, NOW())
+ON CONFLICT (employee_id, work_date)
+DO UPDATE SET time_in = COALESCE(attendance.time_in, EXCLUDED.time_in)
+`
+
+func (q *Queries) RecordAttendance(ctx context.Context, employeeID int64) error {
+	_, err := q.db.Exec(ctx, recordAttendance, employeeID)
+	return err
+}
+
+const updateUserActive = `-- name: UpdateUserActive :exec
+UPDATE users
+SET active = $1
+WHERE id = $2
+`
+
+type UpdateUserActiveParams struct {
+	Active bool  `json:"active"`
+	ID     int64 `json:"id"`
+}
+
+func (q *Queries) UpdateUserActive(ctx context.Context, arg UpdateUserActiveParams) error {
+	_, err := q.db.Exec(ctx, updateUserActive, arg.Active, arg.ID)
+	return err
+}
+
+const updateUserRole = `-- name: UpdateUserRole :exec
+UPDATE users
+SET role = $1
+WHERE id = $2
+`
+
+type UpdateUserRoleParams struct {
+	Role string `json:"role"`
+	ID   int64  `json:"id"`
+}
+
+func (q *Queries) UpdateUserRole(ctx context.Context, arg UpdateUserRoleParams) error {
+	_, err := q.db.Exec(ctx, updateUserRole, arg.Role, arg.ID)
+	return err
 }

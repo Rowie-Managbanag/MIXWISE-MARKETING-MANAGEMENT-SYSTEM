@@ -9,16 +9,21 @@ import (
 )
 
 type Querier interface {
+	CreateCustomer(ctx context.Context, arg CreateCustomerParams) (int64, error)
 	CreateDelivery(ctx context.Context, arg CreateDeliveryParams) (int64, error)
 	CreateEmployee(ctx context.Context, arg CreateEmployeeParams) error
 	CreatePettyExpense(ctx context.Context, arg CreatePettyExpenseParams) error
 	CreateProduct(ctx context.Context, arg CreateProductParams) error
+	CreateShiftRecord(ctx context.Context, arg CreateShiftRecordParams) (int64, error)
 	CreateSupplier(ctx context.Context, arg CreateSupplierParams) (int64, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (int64, error)
+	EnsureOwner(ctx context.Context, passwordHash string) error
 	GetActiveAdvanceBalance(ctx context.Context) (float64, error)
 	GetActiveUser(ctx context.Context, id int64) (GetActiveUserRow, error)
 	GetInventoryUnits(ctx context.Context) (float64, error)
 	GetMonthSales(ctx context.Context) (float64, error)
+	GetTodayLocationExpenses(ctx context.Context, location string) (float64, error)
+	GetTodayLocationSales(ctx context.Context, location string) (float64, error)
 	GetTodaySales(ctx context.Context) (float64, error)
 	GetUserForLogin(ctx context.Context, username string) (GetUserForLoginRow, error)
 	ListActiveCustomers(ctx context.Context) ([]ListActiveCustomersRow, error)
@@ -37,7 +42,10 @@ type Querier interface {
 	ListStockTransferItems(ctx context.Context) ([]ListStockTransferItemsRow, error)
 	ListSuppliers(ctx context.Context) ([]ListSuppliersRow, error)
 	ListUsers(ctx context.Context) ([]ListUsersRow, error)
+	RecordAttendance(ctx context.Context, employeeID int64) error
 	UpdateProductPrices(ctx context.Context, arg UpdateProductPricesParams) error
+	UpdateUserActive(ctx context.Context, arg UpdateUserActiveParams) error
+	UpdateUserRole(ctx context.Context, arg UpdateUserRoleParams) error
 }
 
 var _ Querier = (*Queries)(nil)

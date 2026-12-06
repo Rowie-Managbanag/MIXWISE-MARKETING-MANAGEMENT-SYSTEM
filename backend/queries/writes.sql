@@ -52,3 +52,68 @@ VALUES (
     sqlc.arg(confirmed_by)::bigint
 )
 RETURNING id;
+
+-- name: EnsureOwner :exec
+INSERT INTO users (name, username, password_hash, role)
+VALUES ('System Owner', 'owner', sqlc.arg(password_hash), 'owner')
+ON CONFLICT (username) DO UPDATE SET password_hash = EXCLUDED.password_hash;
+
+-- name: RecordAttendance :exec
+INSERT INTO attendance (employee_id, work_date, time_in)
+VALUES (sqlc.arg(employee_id)::bigint, CURRENT_DATE, NOW())
+ON CONFLICT (employee_id, work_date)
+DO UPDATE SET time_in = COALESCE(attendance.time_in, EXCLUDED.time_in);
+
+-- name: UpdateUserRole :exec
+UPDATE users
+SET role = sqlc.arg(role)
+WHERE id = sqlc.arg(id);
+
+-- name: UpdateUserActive :exec
+UPDATE users
+SET active = sqlc.arg(active)
+WHERE id = sqlc.arg(id);
+
+-- name: CreateCustomer :one
+INSERT INTO customers (name, phone, suki_discount)
+VALUES (
+    sqlc.arg(name),
+    sqlc.arg(phone)::text,
+    sqlc.arg(suki_discount)::double precision::numeric
+)
+RETURNING id;
+
+-- name: GetTodayLocationSales :one
+SELECT COALESCE(SUM(total), 0)::double precision AS total
+FROM sales
+WHERE location = sqlc.arg(location)
+  AND created_at::date = CURRENT_DATE;
+
+-- name: GetTodayLocationExpenses :one
+SELECT COALESCE(SUM(amount), 0)::double precision AS total
+FROM petty_expenses
+WHERE location = sqlc.arg(location)
+  AND created_at::date = CURRENT_DATE;
+
+-- name: CreateShiftRecord :one
+INSERT INTO shift_records (
+    location,
+    cashier_id,
+    expected_cash,
+    actual_cash,
+    status,
+    cash_discrepancy,
+    inventory_discrepancy,
+    closed_at
+)
+VALUES (
+    sqlc.arg(location),
+    sqlc.arg(cashier_id)::bigint,
+    sqlc.arg(expected_cash)::double precision::numeric,
+    sqlc.arg(actual_cash)::double precision::numeric,
+    sqlc.arg(status),
+    sqlc.arg(cash_discrepancy)::double precision::numeric,
+    sqlc.arg(inventory_discrepancy)::double precision::numeric,
+    NOW()
+)
+RETURNING id;

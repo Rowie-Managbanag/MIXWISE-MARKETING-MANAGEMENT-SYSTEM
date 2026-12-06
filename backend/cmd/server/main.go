@@ -323,11 +323,7 @@ func env(key, fallback string) string {
 
 func (s *Server) ensureOwner() {
 	hash, _ := bcrypt.GenerateFromPassword([]byte("owner123"), bcrypt.DefaultCost)
-	_, err := s.db.Exec(context.Background(), `
-		INSERT INTO users (name, username, password_hash, role)
-		VALUES ('System Owner', 'owner', $1, 'owner')
-		ON CONFLICT (username) DO UPDATE SET password_hash = EXCLUDED.password_hash
-	`, string(hash))
+	err := s.queries.EnsureOwner(context.Background(), string(hash))
 	if err != nil {
 		log.Printf("could not ensure owner account: %v", err)
 	}
@@ -1218,7 +1214,7 @@ func (s *Server) attendance(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		_, err := s.db.Exec(r.Context(), `INSERT INTO attendance(employee_id,work_date,time_in) VALUES($1,CURRENT_DATE,NOW()) ON CONFLICT(employee_id,work_date) DO UPDATE SET time_in=COALESCE(attendance.time_in,EXCLUDED.time_in)`, input.EmployeeID)
+		err := s.queries.RecordAttendance(r.Context(), input.EmployeeID)
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
@@ -1328,10 +1324,20 @@ func (s *Server) users(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if input.Role != "" {
-			_, _ = s.db.Exec(r.Context(), `UPDATE users SET role=$1 WHERE id=$2`, input.Role, input.ID)
+			if err := s.queries.UpdateUserRole(r.Context(), dbgen.UpdateUserRoleParams{
+				Role: input.Role, ID: input.ID,
+			}); err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				return
+			}
 		}
 		if input.Active != nil {
-			_, _ = s.db.Exec(r.Context(), `UPDATE users SET active=$1 WHERE id=$2`, *input.Active, input.ID)
+			if err := s.queries.UpdateUserActive(r.Context(), dbgen.UpdateUserActiveParams{
+				Active: *input.Active, ID: input.ID,
+			}); err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				return
+			}
 		}
 		s.audit(r, "updated", "user", input.ID, "role or account status updated")
 		writeJSON(w, 200, map[string]string{"message": "account updated"})
@@ -1368,8 +1374,9 @@ func (s *Server) customers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var id int64
-		err := s.db.QueryRow(r.Context(), `INSERT INTO customers(name,phone,suki_discount) VALUES($1,$2,$3) RETURNING id`,
-			input.Name, input.Phone, input.SukiDiscount).Scan(&id)
+		id, err := s.queries.CreateCustomer(r.Context(), dbgen.CreateCustomerParams{
+			Name: input.Name, Phone: input.Phone, SukiDiscount: input.SukiDiscount,
+		})
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
@@ -1805,19 +1812,28 @@ func (s *Server) shifts(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]string{"error": "invalid request"})
 			return
 		}
-		var salesTotal, expenses float64
-		_ = s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(total),0) FROM sales WHERE location=$1 AND created_at::date=CURRENT_DATE`, input.Location).Scan(&salesTotal)
-		_ = s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(amount),0) FROM petty_expenses WHERE location=$1 AND created_at::date=CURRENT_DATE`, input.Location).Scan(&expenses)
+		salesTotal, err := s.queries.GetTodayLocationSales(r.Context(), input.Location)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		expenses, err := s.queries.GetTodayLocationExpenses(r.Context(), input.Location)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
 		expected := salesTotal - expenses
 		cashDiff := input.ActualCash - expected
 		claims, _ := claimsFromRequest(r, s.secret)
-		var id int64
 		status := "matched"
 		if cashDiff != 0 || input.InventoryMismatch != 0 {
 			status = "discrepancy"
 		}
-		err := s.db.QueryRow(r.Context(), `INSERT INTO shift_records(location,cashier_id,expected_cash,actual_cash,status,cash_discrepancy,inventory_discrepancy,closed_at) VALUES($1,$2,$3,$4,$5,$6,$7,NOW()) RETURNING id`,
-			input.Location, claims.UserID, expected, input.ActualCash, status, cashDiff, input.InventoryMismatch).Scan(&id)
+		id, err := s.queries.CreateShiftRecord(r.Context(), dbgen.CreateShiftRecordParams{
+			Location: input.Location, CashierID: claims.UserID, ExpectedCash: expected,
+			ActualCash: input.ActualCash, Status: status, CashDiscrepancy: cashDiff,
+			InventoryDiscrepancy: input.InventoryMismatch,
+		})
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
