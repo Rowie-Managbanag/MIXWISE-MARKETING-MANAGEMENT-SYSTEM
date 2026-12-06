@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -345,6 +346,24 @@ func TestReportDateEncodesAsPostgresDate(t *testing.T) {
 	date := time.Date(2025, time.March, 18, 0, 0, 0, 0, time.UTC)
 	if _, err := pgtype.NewMap().Encode(pgtype.DateOID, pgtype.BinaryFormatCode, date, nil); err != nil {
 		t.Fatalf("pgx could not encode report date: %v", err)
+	}
+}
+
+func TestLegacyHTTPHandlerSetsPathValue(t *testing.T) {
+	router := gin.New()
+	var gotID string
+	router.GET("/api/transfers/:id/release", legacyHTTPHandler(func(w http.ResponseWriter, r *http.Request) {
+		gotID = r.PathValue("id")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/transfers/42/release", nil))
+
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusNoContent)
+	}
+	if gotID != "42" {
+		t.Fatalf("path value = %q, want 42", gotID)
 	}
 }
 

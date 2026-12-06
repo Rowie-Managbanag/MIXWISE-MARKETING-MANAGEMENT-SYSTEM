@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -186,6 +187,15 @@ func calculateBottleRefundCents(depositPerBottle int64, quantity int) (int64, er
 	return depositPerBottle * int64(quantity), nil
 }
 
+func legacyHTTPHandler(handler http.HandlerFunc) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		for _, param := range c.Params {
+			c.Request.SetPathValue(param.Key, param.Value)
+		}
+		handler(c.Writer, c.Request)
+	}
+}
+
 type reportFilters struct {
 	StartDate *time.Time
 	EndDate   *time.Time
@@ -250,39 +260,43 @@ func main() {
 	s := &Server{db: db, secret: []byte(env("JWT_SECRET", "development-secret"))}
 	s.ensureOwner()
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/health", s.cors(s.health))
-	mux.HandleFunc("/api/auth/login", s.cors(s.login))
-	mux.HandleFunc("/api/me", s.cors(s.requireAuth(s.me)))
-	mux.HandleFunc("/api/dashboard", s.cors(s.requireAuth(s.dashboard)))
-	mux.HandleFunc("/api/products", s.cors(s.requireAuth(s.products)))
-	mux.HandleFunc("/api/inventory", s.cors(s.requireAuth(s.inventory)))
-	mux.HandleFunc("/api/sales", s.cors(s.requireAuth(s.sales)))
-	mux.HandleFunc("/api/transfers", s.cors(s.requireAuth(s.transfers)))
-	mux.HandleFunc("/api/transfers/{id}/release", s.cors(s.requireAuth(s.releaseTransfer)))
-	mux.HandleFunc("/api/transfers/{id}/receive", s.cors(s.requireAuth(s.receiveTransfer)))
-	mux.HandleFunc("/api/transfers/{id}/reject", s.cors(s.requireAuth(s.rejectTransfer)))
-	mux.HandleFunc("/api/employees", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.employees))))
-	mux.HandleFunc("/api/attendance", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.attendance))))
-	mux.HandleFunc("/api/expenses", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.expenses))))
-	mux.HandleFunc("/api/users", s.cors(s.requireAuth(s.requireRole("owner", s.users))))
-	mux.HandleFunc("/api/customers", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.customers))))
-	mux.HandleFunc("/api/suppliers", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.suppliers))))
-	mux.HandleFunc("/api/purchases", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.purchases))))
-	mux.HandleFunc("/api/bottle-returns", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.bottleReturns))))
-	mux.HandleFunc("/api/damaged-stock", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.damagedStock))))
-	mux.HandleFunc("/api/deliveries", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.deliveries))))
-	mux.HandleFunc("/api/shifts", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.shifts))))
-	mux.HandleFunc("/api/advances", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.advances))))
-	mux.HandleFunc("/api/advances/{id}/approve", s.cors(s.requireAuth(s.approveAdvance)))
-	mux.HandleFunc("/api/advances/{id}/reject", s.cors(s.requireAuth(s.rejectAdvance)))
-	mux.HandleFunc("/api/advances/{id}/disburse", s.cors(s.requireAuth(s.disburseAdvance)))
-	mux.HandleFunc("/api/payroll", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.payroll))))
-	mux.HandleFunc("/api/reports", s.cors(s.requireAuth(s.requireRole("owner", s.reports))))
+	router := gin.New()
+	router.Use(gin.Logger(), gin.Recovery())
+	register := func(path string, handler http.HandlerFunc) {
+		router.Any(path, legacyHTTPHandler(handler))
+	}
+	register("/api/health", s.cors(s.health))
+	register("/api/auth/login", s.cors(s.login))
+	register("/api/me", s.cors(s.requireAuth(s.me)))
+	register("/api/dashboard", s.cors(s.requireAuth(s.dashboard)))
+	register("/api/products", s.cors(s.requireAuth(s.products)))
+	register("/api/inventory", s.cors(s.requireAuth(s.inventory)))
+	register("/api/sales", s.cors(s.requireAuth(s.sales)))
+	register("/api/transfers", s.cors(s.requireAuth(s.transfers)))
+	register("/api/transfers/:id/release", s.cors(s.requireAuth(s.releaseTransfer)))
+	register("/api/transfers/:id/receive", s.cors(s.requireAuth(s.receiveTransfer)))
+	register("/api/transfers/:id/reject", s.cors(s.requireAuth(s.rejectTransfer)))
+	register("/api/employees", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.employees))))
+	register("/api/attendance", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.attendance))))
+	register("/api/expenses", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.expenses))))
+	register("/api/users", s.cors(s.requireAuth(s.requireRole("owner", s.users))))
+	register("/api/customers", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.customers))))
+	register("/api/suppliers", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.suppliers))))
+	register("/api/purchases", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.purchases))))
+	register("/api/bottle-returns", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.bottleReturns))))
+	register("/api/damaged-stock", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.damagedStock))))
+	register("/api/deliveries", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.deliveries))))
+	register("/api/shifts", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.shifts))))
+	register("/api/advances", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.advances))))
+	register("/api/advances/:id/approve", s.cors(s.requireAuth(s.approveAdvance)))
+	register("/api/advances/:id/reject", s.cors(s.requireAuth(s.rejectAdvance)))
+	register("/api/advances/:id/disburse", s.cors(s.requireAuth(s.disburseAdvance)))
+	register("/api/payroll", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.payroll))))
+	register("/api/reports", s.cors(s.requireAuth(s.requireRole("owner", s.reports))))
 
 	port := env("PORT", "8080")
 	log.Printf("Mixwise API listening on :%s", port)
-	log.Fatal(http.ListenAndServe(":"+port, mux))
+	log.Fatal(router.Run(":" + port))
 }
 
 func env(key, fallback string) string {
