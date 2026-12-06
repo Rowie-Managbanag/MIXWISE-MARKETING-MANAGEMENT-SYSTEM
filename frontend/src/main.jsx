@@ -123,6 +123,7 @@ function Inventory() {
   const [products, setProducts] = useState([]);
   const [form, setForm] = useState({ product_id: "", quantity: "1" });
   const [message, setMessage] = useState("");
+  const lowStockItems = items.filter((item) => Number(item.quantity) <= Number(item.reorder_level));
   const load = () => {
     api("/api/inventory").then(setItems).catch(() => setItems([]));
     api("/api/products").then(setProducts).catch(() => setProducts([]));
@@ -139,13 +140,28 @@ function Inventory() {
   return (
     <section>
       <div className="page-heading"><div><p className="eyebrow">Warehouse & store</p><h1>Inventory</h1></div></div>
+      {lowStockItems.length > 0 && <div className="low-stock-warning" role="status" aria-live="polite">
+        <strong>Low stock warning ({lowStockItems.length})</strong>
+        <ul>{lowStockItems.map((item) => <li key={`${item.location}-${item.product}`}>
+          {item.product} at {item.location}: {item.quantity} remaining (reorder level: {item.reorder_level})
+        </li>)}</ul>
+      </div>}
       <div className="two-column">
         <article className="panel"><h2>Transfer to store</h2><form className="grid-form" onSubmit={transfer}>
           <label>Product<select required value={form.product_id} onChange={(e) => setForm({ ...form, product_id: e.target.value })}><option value="">Select product</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
           <label>Quantity<input type="number" min="1" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} /></label>
           <button type="submit">Transfer stock</button>
         </form>{message && <p className="form-message">{message}</p>}</article>
-        <article className="panel"><h2>Stock by location</h2><DataTable headers={["Location","Product","Quantity","Empty bottles","Reorder level"]} rows={items.map((i) => [i.location,i.product,i.quantity,i.empty_bottles,i.reorder_level])} /></article>
+        <article className="panel"><h2>Stock by location</h2><DataTable headers={["Location","Product","Quantity","Empty bottles","Reorder level","Status"]} rows={items.map((i) => [
+          i.location,
+          i.product,
+          i.quantity,
+          i.empty_bottles,
+          i.reorder_level,
+          <span className={`stock-status ${Number(i.quantity) <= Number(i.reorder_level) ? "low" : "available"}`}>
+            {Number(i.quantity) <= Number(i.reorder_level) ? "Low stock" : "Available"}
+          </span>,
+        ])} /></article>
       </div>
     </section>
   );
