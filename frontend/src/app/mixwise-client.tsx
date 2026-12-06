@@ -153,6 +153,7 @@ type PayrollPayout = {
 type OperationTab =
   | "customers"
   | "suppliers"
+  | "supplier-prices"
   | "purchases"
   | "returns"
   | "damaged"
@@ -180,6 +181,16 @@ type PurchaseOrderRecord = {
   total_cost: number;
   discrepancy: string;
   items: PurchaseOrderItemRecord[];
+};
+
+type SupplierProductPriceRecord = {
+  supplier_id: number;
+  supplier: string;
+  product_id: number;
+  product: string;
+  unit_cost: number;
+  updated_by: string;
+  updated_at: string;
 };
 
 type OperationRecord = { [key: string]: string | number | boolean | null | undefined };
@@ -734,6 +745,7 @@ function Operations({ user }: { user: User }) {
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrderRecord[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [suppliers, setSuppliers] = useState<Array<{ id: number; name: string }>>([]);
+  const [supplierPrices, setSupplierPrices] = useState<SupplierProductPriceRecord[]>([]);
   const [form, setForm] = useState<OperationForm>({});
   const [purchaseItems, setPurchaseItems] = useState<PurchaseOrderItemForm[]>([{
     product_id: "", ordered_quantity: "", unit_cost: "",
@@ -745,7 +757,7 @@ function Operations({ user }: { user: User }) {
   const [editingCustomerId, setEditingCustomerId] = useState<number | null>(null);
   const [editingSupplierId, setEditingSupplierId] = useState<number | null>(null);
   const [message, setMessage] = useState("");
-  const endpoints: Record<OperationTab, string> = { customers: "/api/customers", suppliers: "/api/suppliers", purchases: "/api/purchases", returns: "/api/bottle-returns", damaged: "/api/damaged-stock", deliveries: "/api/deliveries", shifts: "/api/shifts", expenses: "/api/expenses" };
+  const endpoints: Record<OperationTab, string> = { customers: "/api/customers", suppliers: "/api/suppliers", "supplier-prices": "/api/supplier-prices", purchases: "/api/purchases", returns: "/api/bottle-returns", damaged: "/api/damaged-stock", deliveries: "/api/deliveries", shifts: "/api/shifts", expenses: "/api/expenses" };
   const load = () => {
     if (tab === "purchases") {
       api<PurchaseOrderRecord[]>(endpoints[tab]).then(setPurchaseOrders).catch(() => setPurchaseOrders([]));
@@ -756,10 +768,24 @@ function Operations({ user }: { user: User }) {
     }
     api<Product[]>("/api/products").then(setProducts).catch(() => setProducts([]));
     api<Array<{ id: number; name: string }>>("/api/suppliers").then(setSuppliers).catch(() => setSuppliers([]));
+    if (user.role === "owner" || user.role === "warehouse_cashier") {
+      api<SupplierProductPriceRecord[]>("/api/supplier-prices").then(setSupplierPrices).catch(() => setSupplierPrices([]));
+    } else {
+      setSupplierPrices([]);
+    }
   };
   useEffect(load, [tab]);
   const updatePurchaseItem = (index: number, field: keyof PurchaseOrderItemForm, value: string) => {
-    setPurchaseItems((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, [field]: value } : item));
+    setPurchaseItems((current) => current.map((item, itemIndex) => {
+      if (itemIndex !== index) return item;
+      const updated = { ...item, [field]: value };
+      if (field === "product_id") {
+        const capitalPrice = supplierPrices.find((price) =>
+          price.supplier_id === Number(form.supplier_id) && price.product_id === Number(value));
+        if (capitalPrice) updated.unit_cost = String(capitalPrice.unit_cost);
+      }
+      return updated;
+    }));
   };
   const updateReceivingItem = (index: number, field: "receipt_quantity" | "counted_quantity" | "damaged_quantity" | "unit_cost", value: string) => {
     setReceivingItems((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, [field]: value } : item));
@@ -823,6 +849,11 @@ function Operations({ user }: { user: User }) {
         suki_discount: Number(form.suki_discount || 0),
       };
     }
+    if (tab === "supplier-prices") body = {
+      supplier_id: Number(form.supplier_id),
+      product_id: Number(form.product_id),
+      unit_cost: Number(form.unit_cost),
+    };
     if (tab === "purchases" && receivingPurchaseId === null) body = {
       supplier_id: Number(form.supplier_id),
       items: purchaseItems.map((item) => ({
@@ -863,7 +894,8 @@ function Operations({ user }: { user: User }) {
     try {
       await api<unknown>(endpoints[tab], { method, body: JSON.stringify(body) });
       setMessage(
-        tab === "customers" && editingCustomerId !== null ? "Suki pricing updated."
+        tab === "supplier-prices" ? "Supplier capital price saved."
+          : tab === "customers" && editingCustomerId !== null ? "Suki pricing updated."
           : tab === "customers" ? user.role === "owner" ? "Customer saved." : "Customer saved; requested Suki pricing is pending owner approval."
             : tab === "suppliers" && editingSupplierId !== null ? "Supplier updated."
               : tab === "purchases" ? receivingPurchaseId === null ? "Purchase order submitted for owner approval." : "Supplier stock-in recorded."
@@ -880,8 +912,11 @@ function Operations({ user }: { user: User }) {
       load();
     } catch (err) { setMessage(errorMessage(err)); }
   };
-  const tabs: Array<[OperationTab, string]> = [["customers","Customers"],["suppliers","Suppliers"],["purchases","Purchasing"],["returns","Bottle refunds"],["damaged","Damaged"],["deliveries","Deliveries"],["shifts","Shift close"],["expenses","Petty cash"]];
-  const visibleTabs = tabs.filter(([id]) => id !== "purchases" || user.role === "owner" || user.role === "warehouse_cashier");
+  const tabs: Array<[OperationTab, string]> = [["customers","Customers"],["suppliers","Suppliers"],["supplier-prices","Supplier prices"],["purchases","Purchasing"],["returns","Bottle refunds"],["damaged","Damaged"],["deliveries","Deliveries"],["shifts","Shift close"],["expenses","Petty cash"]];
+  const visibleTabs = tabs.filter(([id]) =>
+    (id !== "purchases" && id !== "supplier-prices")
+    || user.role === "owner"
+    || (id === "purchases" && user.role === "warehouse_cashier"));
   const editCustomerSuki = (customer: OperationRecord) => {
     if (typeof customer.id !== "number") return;
     setEditingCustomerId(customer.id);
@@ -893,6 +928,14 @@ function Operations({ user }: { user: User }) {
     setEditingCustomerId(null);
     setEditingSupplierId(supplier.id);
     setForm({ name: String(supplier.name ?? ""), contact: String(supplier.contact ?? "") });
+  };
+  const editSupplierPrice = (price: OperationRecord) => {
+    if (typeof price.supplier_id !== "number" || typeof price.product_id !== "number") return;
+    setForm({
+      supplier_id: String(price.supplier_id),
+      product_id: String(price.product_id),
+      unit_cost: String(price.unit_cost),
+    });
   };
   const receivePurchaseOrder = (order: PurchaseOrderRecord) => {
     const today = new Date();
@@ -912,7 +955,7 @@ function Operations({ user }: { user: User }) {
     || (item.receipt_quantity !== "" && item.counted_quantity !== ""
       && Number(item.receipt_quantity) !== Number(item.counted_quantity)));
   const headers: Record<OperationTab, string[]> = {
-    customers: ["Name","Phone","Suki discount","Status", ...(user.role === "owner" ? ["Actions"] : [])], suppliers: user.role === "owner" ? ["Name","Contact","Actions"] : ["Name","Contact"], purchases: ["Supplier","Ordered items","Receipt","Receipt date","Status","Cost","Discrepancy","Actions"],
+    customers: ["Name","Phone","Suki discount","Status", ...(user.role === "owner" ? ["Actions"] : [])], suppliers: user.role === "owner" ? ["Name","Contact","Actions"] : ["Name","Contact"], "supplier-prices": ["Supplier","Product","Capital price","Updated by","Updated at","Actions"], purchases: ["Supplier","Ordered items","Receipt","Receipt date","Status","Cost","Discrepancy","Actions"],
     returns: ["Location","Product","Quantity","Refund","Receipt ID"],
     damaged: ["Location","Product","Quantity","Cost"],
     deliveries: ["Sale","Customer","Destination","Driver","Status","Dispatched","Confirmed", ...(user.role === "owner" || user.role === "warehouse_cashier" ? ["Actions"] : [])],
@@ -946,6 +989,11 @@ function Operations({ user }: { user: User }) {
       ...(user.role === "owner" && typeof d.id === "number"
         ? [<button type="button" onClick={() => editSupplier(d)}>Edit supplier</button>]
         : []),
+    ];
+    if (tab === "supplier-prices") return [
+      d.supplier, d.product, `₱${d.unit_cost}`, d.updated_by,
+      d.updated_at ? new Date(String(d.updated_at)).toLocaleString() : "—",
+      <button type="button" onClick={() => editSupplierPrice(d)}>Edit price</button>,
     ];
     if (tab === "returns") return [d.location,d.product,d.quantity,`₱${d.refund_amount}`,d.receipt_reference];
     if (tab === "damaged") return [d.location,d.product,d.quantity,`₱${d.absorbed_cost}`];
@@ -1007,9 +1055,33 @@ function Operations({ user }: { user: User }) {
           {tab === "customers" && editingCustomerId === null && <>{input("name","Customer name")}{input("phone","Phone")}<label>Requested Suki discount %<input type="number" min="0" max="100" step="0.01" value={String(form.suki_discount ?? "")} onChange={(e) => setForm({ ...form, suki_discount: e.target.value })} /></label><p className="form-hint">{user.role === "owner" ? "Owner-created Suki discounts are approved immediately." : "Requested discounts use standard wholesale pricing until approved by the owner."}</p></>}
           {tab === "customers" && editingCustomerId !== null && <><label>Suki discount %<input required type="number" min="0" max="100" step="0.01" value={String(form.suki_discount ?? "")} onChange={(e) => setForm({ ...form, suki_discount: e.target.value })} /></label><label>Owner decision<select required value={String(form.suki_status ?? "")} onChange={(e) => setForm({ ...form, suki_status: e.target.value })}><option value="">Select decision</option><option value="approved">Approve discount</option><option value="standard">Use standard pricing</option></select></label><button type="button" className="secondary" onClick={() => { setEditingCustomerId(null); setForm({}); }}>Cancel review</button></>}
           {tab === "suppliers" && <>{input("name","Supplier name")}{input("contact","Contact")}{editingSupplierId !== null && <button type="button" className="secondary" onClick={() => { setEditingSupplierId(null); setForm({}); }}>Cancel edit</button>}</>}
+          {tab === "supplier-prices" && <>
+            <label>Supplier<select required value={String(form.supplier_id ?? "")} onChange={(e) => {
+              const supplierId = e.target.value;
+              const existing = supplierPrices.find((price) =>
+                price.supplier_id === Number(supplierId) && price.product_id === Number(form.product_id));
+              setForm({ ...form, supplier_id: supplierId, unit_cost: existing ? String(existing.unit_cost) : "" });
+            }}><option value="">Select supplier</option>{suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></label>
+            <label>Product<select required value={String(form.product_id ?? "")} onChange={(e) => {
+              const productId = e.target.value;
+              const existing = supplierPrices.find((price) =>
+                price.supplier_id === Number(form.supplier_id) && price.product_id === Number(productId));
+              setForm({ ...form, product_id: productId, unit_cost: existing ? String(existing.unit_cost) : "" });
+            }}><option value="">Select product</option>{products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}</select></label>
+            <label>Capital price per unit<input required type="number" min="0" max="9999999999.99" step="0.01" value={String(form.unit_cost ?? "")} onChange={(e) => setForm({ ...form, unit_cost: e.target.value })} /></label>
+            <p className="form-hint">Saved by supplier and product; matching prices prefill new purchase orders.</p>
+          </>}
           {tab === "purchases" && <>
             {receivingPurchaseId === null ? <>
-              <label>Supplier<select required value={String(form.supplier_id ?? "")} onChange={(e) => setForm({ ...form, supplier_id: e.target.value })}><option value="">Select supplier</option>{suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></label>
+              <label>Supplier<select required value={String(form.supplier_id ?? "")} onChange={(e) => {
+                const supplierId = e.target.value;
+                setForm({ ...form, supplier_id: supplierId });
+                setPurchaseItems((current) => current.map((item) => {
+                  const capitalPrice = supplierPrices.find((price) =>
+                    price.supplier_id === Number(supplierId) && price.product_id === Number(item.product_id));
+                  return { ...item, unit_cost: capitalPrice ? String(capitalPrice.unit_cost) : "" };
+                }));
+              }}><option value="">Select supplier</option>{suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></label>
               {purchaseItems.map((item, index) => <div className="purchase-item-row" key={index}>
                 <h3>Product {index + 1}</h3>
                 <label>Product<select required value={item.product_id} onChange={(e) => updatePurchaseItem(index, "product_id", e.target.value)}><option value="">Select product</option>{products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}</select></label>

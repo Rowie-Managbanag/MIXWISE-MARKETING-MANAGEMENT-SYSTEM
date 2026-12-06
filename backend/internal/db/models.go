@@ -261,6 +261,14 @@ type Supplier struct {
 	Contact pgtype.Text `json:"contact"`
 }
 
+type SupplierProductPrice struct {
+	SupplierID int64              `json:"supplier_id"`
+	ProductID  int64              `json:"product_id"`
+	UnitCost   pgtype.Numeric     `json:"unit_cost"`
+	UpdatedBy  int64              `json:"updated_by"`
+	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
+}
+
 type User struct {
 	ID           int64              `json:"id"`
 	Name         string             `json:"name"`

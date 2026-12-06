@@ -39,6 +39,7 @@ Get-Content .\backend\migrations\008_suki_approval.sql | docker compose exec -T 
 Get-Content .\backend\migrations\009_purchase_receipt_quantity.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
 Get-Content .\backend\migrations\010_purchase_order_approval.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
 Get-Content .\backend\migrations\011_owner_shift_cash_audits.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
+Get-Content .\backend\migrations\012_supplier_product_prices.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
 ```
 
 Replace the database user and name if they differ from the defaults in `.env`.
@@ -49,6 +50,7 @@ Migration `008_suki_approval.sql` adds owner approval for Suki discounts, preser
 Migration `009_purchase_receipt_quantity.sql` stores the supplier receipt date and quantity separately from the purchase order and physical count, and backfills existing completed stock-ins.
 Migration `010_purchase_order_approval.sql` moves existing pending purchase orders into the Owner approval state.
 Migration `011_owner_shift_cash_audits.sql` stores the Owner's independent cash recount, denomination counts, discrepancy, auditor, and audit timestamp for closed shifts.
+Migration `012_supplier_product_prices.sql` stores each supplier's capital price by product; the Owner can maintain the prices, and matching prices prefill purchase-order estimates.
 
 Payroll displays recent attendance with time-in/out, worked hours, half-day status, and earned wages for review.
 Only the Owner creates employee profiles; the Owner and cashiers can record their attendance.

@@ -72,6 +72,34 @@ func TestHealth(t *testing.T) {
 	}
 }
 
+func TestSupplierCapitalPriceRequiresValidIDsAndSupportedCostRange(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{name: "missing supplier", body: `{"product_id":1,"unit_cost":10}`},
+		{name: "negative price", body: `{"supplier_id":1,"product_id":1,"unit_cost":-0.01}`},
+		{name: "price exceeds database range", body: `{"supplier_id":1,"product_id":1,"unit_cost":10000000000}`},
+	}
+	secret := []byte("supplier-price-test-secret")
+	server := &Server{secret: secret}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			authorized := signedOwnerRequest(t, secret)
+			request := httptest.NewRequest(http.MethodPost, "/api/supplier-prices", strings.NewReader(test.body))
+			request.Header.Set("Authorization", authorized.Header.Get("Authorization"))
+			response := httptest.NewRecorder()
+
+			server.supplierPrices(response, request)
+
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("expected status 400, got %d: %s", response.Code, response.Body.String())
+			}
+		})
+	}
+}
+
 func TestCustomerSukiStatusRequiresOwnerApproval(t *testing.T) {
 	tests := []struct {
 		name     string

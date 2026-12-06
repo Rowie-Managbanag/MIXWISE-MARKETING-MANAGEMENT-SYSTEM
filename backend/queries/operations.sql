@@ -59,3 +59,18 @@ FROM shift_records sr
 LEFT JOIN users u ON u.id = sr.owner_audited_by
 ORDER BY sr.opened_at DESC
 LIMIT 100;
+
+-- name: ListSupplierProductPrices :many
+SELECT
+    spp.supplier_id,
+    s.name AS supplier,
+    spp.product_id,
+    p.name AS product,
+    spp.unit_cost::double precision AS unit_cost,
+    COALESCE(u.name, '') AS updated_by,
+    spp.updated_at
+FROM supplier_product_prices spp
+JOIN suppliers s ON s.id = spp.supplier_id
+JOIN products p ON p.id = spp.product_id
+JOIN users u ON u.id = spp.updated_by
+ORDER BY s.name, p.name;

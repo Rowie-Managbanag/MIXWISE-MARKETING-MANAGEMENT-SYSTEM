@@ -206,6 +206,29 @@ RETURNING expected_cash::double precision AS expected_cash,
           owner_actual_cash::double precision AS actual_cash,
           owner_cash_discrepancy::double precision AS discrepancy;
 
+-- name: UpsertSupplierProductPrice :one
+INSERT INTO supplier_product_prices (
+    supplier_id,
+    product_id,
+    unit_cost,
+    updated_by
+)
+SELECT
+    s.id,
+    p.id,
+    sqlc.arg(unit_cost)::double precision::numeric,
+    sqlc.arg(updated_by)::bigint
+FROM suppliers s
+CROSS JOIN products p
+WHERE s.id = sqlc.arg(supplier_id)::bigint
+  AND p.id = sqlc.arg(product_id)::bigint
+ON CONFLICT (supplier_id, product_id)
+DO UPDATE SET
+    unit_cost = EXCLUDED.unit_cost,
+    updated_by = EXCLUDED.updated_by,
+    updated_at = NOW()
+RETURNING supplier_id;
+
 -- name: CreatePurchaseOrder :one
 INSERT INTO purchase_orders (
     supplier_id,

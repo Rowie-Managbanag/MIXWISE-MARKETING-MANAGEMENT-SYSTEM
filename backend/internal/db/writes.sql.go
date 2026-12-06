@@ -988,3 +988,46 @@ func (q *Queries) UpdateUserRole(ctx context.Context, arg UpdateUserRoleParams) 
 	_, err := q.db.Exec(ctx, updateUserRole, arg.Role, arg.ID)
 	return err
 }
+
+const upsertSupplierProductPrice = `-- name: UpsertSupplierProductPrice :one
+INSERT INTO supplier_product_prices (
+    supplier_id,
+    product_id,
+    unit_cost,
+    updated_by
+)
+SELECT
+    s.id,
+    p.id,
+    $1::double precision::numeric,
+    $2::bigint
+FROM suppliers s
+CROSS JOIN products p
+WHERE s.id = $3::bigint
+  AND p.id = $4::bigint
+ON CONFLICT (supplier_id, product_id)
+DO UPDATE SET
+    unit_cost = EXCLUDED.unit_cost,
+    updated_by = EXCLUDED.updated_by,
+    updated_at = NOW()
+RETURNING supplier_id
+`
+
+type UpsertSupplierProductPriceParams struct {
+	UnitCost   float64 `json:"unit_cost"`
+	UpdatedBy  int64   `json:"updated_by"`
+	SupplierID int64   `json:"supplier_id"`
+	ProductID  int64   `json:"product_id"`
+}
+
+func (q *Queries) UpsertSupplierProductPrice(ctx context.Context, arg UpsertSupplierProductPriceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, upsertSupplierProductPrice,
+		arg.UnitCost,
+		arg.UpdatedBy,
+		arg.SupplierID,
+		arg.ProductID,
+	)
+	var supplier_id int64
+	err := row.Scan(&supplier_id)
+	return supplier_id, err
+}

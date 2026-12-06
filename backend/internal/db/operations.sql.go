@@ -248,3 +248,57 @@ func (q *Queries) ListRecentShifts(ctx context.Context) ([]ListRecentShiftsRow, 
 	}
 	return items, nil
 }
+
+const listSupplierProductPrices = `-- name: ListSupplierProductPrices :many
+SELECT
+    spp.supplier_id,
+    s.name AS supplier,
+    spp.product_id,
+    p.name AS product,
+    spp.unit_cost::double precision AS unit_cost,
+    COALESCE(u.name, '') AS updated_by,
+    spp.updated_at
+FROM supplier_product_prices spp
+JOIN suppliers s ON s.id = spp.supplier_id
+JOIN products p ON p.id = spp.product_id
+JOIN users u ON u.id = spp.updated_by
+ORDER BY s.name, p.name
+`
+
+type ListSupplierProductPricesRow struct {
+	SupplierID int64              `json:"supplier_id"`
+	Supplier   string             `json:"supplier"`
+	ProductID  int64              `json:"product_id"`
+	Product    string             `json:"product"`
+	UnitCost   float64            `json:"unit_cost"`
+	UpdatedBy  string             `json:"updated_by"`
+	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) ListSupplierProductPrices(ctx context.Context) ([]ListSupplierProductPricesRow, error) {
+	rows, err := q.db.Query(ctx, listSupplierProductPrices)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSupplierProductPricesRow
+	for rows.Next() {
+		var i ListSupplierProductPricesRow
+		if err := rows.Scan(
+			&i.SupplierID,
+			&i.Supplier,
+			&i.ProductID,
+			&i.Product,
+			&i.UnitCost,
+			&i.UpdatedBy,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

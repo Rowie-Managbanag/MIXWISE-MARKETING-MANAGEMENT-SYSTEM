@@ -320,6 +320,7 @@ func main() {
 	register("/api/users", s.cors(s.requireAuth(s.requireRole("owner", s.users))))
 	register("/api/customers", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.customers))))
 	register("/api/suppliers", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.suppliers))))
+	register("/api/supplier-prices", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.supplierPrices))))
 	register("/api/purchases", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier"}, s.purchases))))
 	register("/api/purchase-order-approvals", s.cors(s.requireAuth(s.requireRole("owner", s.approvePurchaseOrder))))
 	register("/api/bottle-returns", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.bottleReturns))))
@@ -1739,6 +1740,60 @@ func (s *Server) suppliers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 405, map[string]string{"error": "method not allowed"})
+}
+
+func (s *Server) supplierPrices(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		rows, err := s.queries.ListSupplierProductPrices(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load supplier capital prices"})
+			return
+		}
+		items := make([]map[string]any, 0, len(rows))
+		for _, price := range rows {
+			items = append(items, map[string]any{
+				"supplier_id": price.SupplierID, "supplier": price.Supplier,
+				"product_id": price.ProductID, "product": price.Product,
+				"unit_cost": price.UnitCost, "updated_by": price.UpdatedBy,
+				"updated_at": price.UpdatedAt.Time.Format(time.RFC3339),
+			})
+		}
+		writeJSON(w, http.StatusOK, items)
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	claims, ok := claimsFromRequest(r, s.secret)
+	if !ok || claims.Role != "owner" {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the owner can update supplier capital prices"})
+		return
+	}
+	var input struct {
+		SupplierID int64   `json:"supplier_id"`
+		ProductID  int64   `json:"product_id"`
+		UnitCost   float64 `json:"unit_cost"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil ||
+		input.SupplierID <= 0 || input.ProductID <= 0 || input.UnitCost < 0 || input.UnitCost > maxPostgresMoney {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "valid supplier, product, and capital price within the supported range are required"})
+		return
+	}
+	if _, err := s.queries.UpsertSupplierProductPrice(r.Context(), dbgen.UpsertSupplierProductPriceParams{
+		SupplierID: input.SupplierID, ProductID: input.ProductID,
+		UnitCost: input.UnitCost, UpdatedBy: claims.UserID,
+	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "supplier or product not found"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save supplier capital price"})
+		return
+	}
+	s.audit(r, "updated", "supplier_product_price", input.ProductID,
+		fmt.Sprintf("supplier %d capital price set to %.2f", input.SupplierID, input.UnitCost))
+	writeJSON(w, http.StatusOK, map[string]string{"message": "supplier capital price saved"})
 }
 
 type purchaseStockInItem struct {

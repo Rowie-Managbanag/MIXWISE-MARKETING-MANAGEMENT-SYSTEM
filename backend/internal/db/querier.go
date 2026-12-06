@@ -87,6 +87,7 @@ type Querier interface {
 	ListRecentSales(ctx context.Context) ([]ListRecentSalesRow, error)
 	ListRecentShifts(ctx context.Context) ([]ListRecentShiftsRow, error)
 	ListStockTransferItems(ctx context.Context) ([]ListStockTransferItemsRow, error)
+	ListSupplierProductPrices(ctx context.Context) ([]ListSupplierProductPricesRow, error)
 	ListSuppliers(ctx context.Context) ([]ListSuppliersRow, error)
 	ListUsers(ctx context.Context) ([]ListUsersRow, error)
 	LoadStockTransferItems(ctx context.Context, transferID int64) ([]LoadStockTransferItemsRow, error)
@@ -116,6 +117,7 @@ type Querier interface {
 	UpdateSupplier(ctx context.Context, arg UpdateSupplierParams) (int64, error)
 	UpdateUserActive(ctx context.Context, arg UpdateUserActiveParams) error
 	UpdateUserRole(ctx context.Context, arg UpdateUserRoleParams) error
+	UpsertSupplierProductPrice(ctx context.Context, arg UpsertSupplierProductPriceParams) (int64, error)
 }
 
 var _ Querier = (*Queries)(nil)
