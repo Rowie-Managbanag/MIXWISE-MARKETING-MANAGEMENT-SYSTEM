@@ -34,6 +34,7 @@ type SaleItemForm = {
   product_id: string;
   quantity: string;
   returned_bottles: string;
+  unit_price: string;
 };
 
 type SaleForm = {
@@ -101,6 +102,9 @@ type SaleReceipt = {
     quantity: number;
     unit_price: number;
     line_total: number;
+    base_unit_price: number;
+    discount: number;
+    manual_price_override: boolean;
     returned_bottles: number;
     deposit_collected: number;
   }>;
@@ -461,7 +465,7 @@ function Sales({ user }: { user: User }) {
   const [receipt, setReceipt] = useState<SaleReceipt | null>(null);
   const [form, setForm] = useState<SaleForm>({
     sale_type: "retail", location: "store", customer_id: "",
-    items: [{ product_id: "", quantity: "1", returned_bottles: "0" }],
+    items: [{ product_id: "", quantity: "1", returned_bottles: "0", unit_price: "" }],
   });
   const [message, setMessage] = useState("");
   const load = () => {
@@ -478,6 +482,10 @@ function Sales({ user }: { user: User }) {
       items: current.items.map((item, itemIndex) => itemIndex === index ? { ...item, [field]: value } : item),
     }));
   };
+  const selectedCustomer = customers.find((customer) => customer.id === Number(form.customer_id));
+  const canAdjustSukiPrice = form.sale_type === "wholesale" && form.location === "warehouse" &&
+    (user.role === "owner" || user.role === "warehouse_cashier") &&
+    selectedCustomer?.suki_status === "approved";
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     try {
@@ -490,10 +498,15 @@ function Sales({ user }: { user: User }) {
           product_id: Number(item.product_id),
           quantity: Number(item.quantity),
           returned_bottles: Number(item.returned_bottles),
+          unit_price: canAdjustSukiPrice && item.unit_price.trim() ? Number(item.unit_price) : undefined,
         })),
       }) });
       const customerName = customers.find((customer) => customer.id === Number(form.customer_id))?.name;
       setReceipt({ ...created, customer_name: customerName });
+      setForm((current) => ({
+        ...current,
+        items: current.items.map((item) => ({ ...item, unit_price: "" })),
+      }));
       setMessage("Sale completed.");
       load();
     } catch (err) { setMessage(errorMessage(err)); }
@@ -509,16 +522,25 @@ function Sales({ user }: { user: User }) {
       <div className="page-heading"><div><p className="eyebrow">Transactions</p><h1>Sales</h1></div></div>
       <div className="two-column">
         <article className="panel"><h2>New sale</h2><form className="grid-form" onSubmit={submit}>
-          <label>Sale type<select value={form.sale_type} onChange={(e) => setForm({ ...form, sale_type: e.target.value === "wholesale" ? "wholesale" : "retail" })}><option value="retail">Retail</option><option value="wholesale">Wholesale</option></select></label>
-          <label>Location<select value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value === "warehouse" ? "warehouse" : "store" })}><option value="store">Store</option><option value="warehouse">Warehouse</option></select></label>
-          {form.sale_type === "wholesale" && (user.role === "owner" || user.role === "warehouse_cashier") && <label>Wholesale customer<select value={form.customer_id} onChange={(e) => setForm({ ...form, customer_id: e.target.value })}><option value="">Standard wholesale pricing</option>{customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name} ({customer.suki_status === "approved" ? `${customer.suki_discount}% suki` : customer.suki_status === "pending" ? "pending approval; standard pricing" : "standard pricing"})</option>)}</select></label>}
-          {form.items.map((item, index) => <div className="transfer-item-row" key={index}>
-            <label>Product<select required value={item.product_id} onChange={(e) => updateItem(index, "product_id", e.target.value)}><option value="">Select product</option>{products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}</select></label>
-            <label>Quantity<input required type="number" min="1" value={item.quantity} onChange={(e) => updateItem(index, "quantity", e.target.value)} /></label>
-            <label>Returned bottles<input type="number" min="0" value={item.returned_bottles} onChange={(e) => updateItem(index, "returned_bottles", e.target.value)} /></label>
-            {form.items.length > 1 && <button type="button" className="remove-transfer-item" onClick={() => setForm((current) => ({ ...current, items: current.items.filter((_, itemIndex) => itemIndex !== index) }))}>Remove</button>}
-          </div>)}
-          <button type="button" className="add-transfer-item" onClick={() => setForm((current) => ({ ...current, items: [...current.items, { product_id: "", quantity: "1", returned_bottles: "0" }] }))}>Add another product</button>
+          <label>Sale type<select value={form.sale_type} onChange={(e) => setForm({ ...form, sale_type: e.target.value === "wholesale" ? "wholesale" : "retail", items: form.items.map((item) => ({ ...item, unit_price: "" })) })}><option value="retail">Retail</option><option value="wholesale">Wholesale</option></select></label>
+          <label>Location<select value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value === "warehouse" ? "warehouse" : "store", items: form.items.map((item) => ({ ...item, unit_price: "" })) })}><option value="store">Store</option><option value="warehouse">Warehouse</option></select></label>
+          {form.sale_type === "wholesale" && (user.role === "owner" || user.role === "warehouse_cashier") && <label>Wholesale customer<select value={form.customer_id} onChange={(e) => setForm({ ...form, customer_id: e.target.value, items: form.items.map((item) => ({ ...item, unit_price: "" })) })}><option value="">Standard wholesale pricing</option>{customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name} ({customer.suki_status === "approved" ? `${customer.suki_discount}% suki` : customer.suki_status === "pending" ? "pending approval; standard pricing" : "standard pricing"})</option>)}</select></label>}
+          {form.items.map((item, index) => {
+            const product = products.find((candidate) => candidate.id === Number(item.product_id));
+            const minimumSukiPrice = product && selectedCustomer
+              ? Math.round(product.wholesale_price * (1 - selectedCustomer.suki_discount / 100) * 100) / 100
+              : 0;
+            return <div className="transfer-item-row" key={index}>
+              <label>Product<select required value={item.product_id} onChange={(e) => updateItem(index, "product_id", e.target.value)}><option value="">Select product</option>{products.map((productOption) => <option key={productOption.id} value={productOption.id}>{productOption.name}</option>)}</select></label>
+              <label>Quantity<input required type="number" min="1" value={item.quantity} onChange={(e) => updateItem(index, "quantity", e.target.value)} /></label>
+              <label>Returned bottles<input type="number" min="0" value={item.returned_bottles} onChange={(e) => updateItem(index, "returned_bottles", e.target.value)} /></label>
+              {canAdjustSukiPrice && product && <label>Adjusted unit price (optional)
+                <input type="number" min={minimumSukiPrice} max={product.wholesale_price} step="0.01" placeholder={`₱${minimumSukiPrice.toFixed(2)}–₱${product.wholesale_price.toFixed(2)}`} value={item.unit_price} onChange={(e) => updateItem(index, "unit_price", e.target.value)} />
+              </label>}
+              {form.items.length > 1 && <button type="button" className="remove-transfer-item" onClick={() => setForm((current) => ({ ...current, items: current.items.filter((_, itemIndex) => itemIndex !== index) }))}>Remove</button>}
+            </div>;
+          })}
+          <button type="button" className="add-transfer-item" onClick={() => setForm((current) => ({ ...current, items: [...current.items, { product_id: "", quantity: "1", returned_bottles: "0", unit_price: "" }] }))}>Add another product</button>
           <button type="submit">Complete sale</button>
         </form>{message && <p className="form-message">{message}</p>}</article>
         <article className="panel"><h2>Recent sales</h2><DataTable headers={["Sale ID","Type","Location","Total","Status"]} rows={sales.map((s) => [s.id,s.sale_type,s.location,`₱${Number(s.total).toLocaleString()}`,s.status])} /></article>
@@ -530,6 +552,7 @@ function Sales({ user }: { user: User }) {
         <div className="table-wrap"><table><thead><tr><th>Item</th><th>Qty</th><th>Unit price</th><th>Amount</th></tr></thead><tbody>
           {receipt.items.map((item, index) => <React.Fragment key={`${item.product}-${index}`}>
             <tr><td>{item.product}</td><td>{item.quantity}</td><td>₱{item.unit_price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td><td>₱{item.line_total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>
+            {item.discount > 0 && <tr className="receipt-detail"><td colSpan={4}>Standard unit price: ₱{item.base_unit_price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · Suki discount: −₱{item.discount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{item.manual_price_override ? " (approved adjusted price)" : ""}</td></tr>}
             {(item.returned_bottles > 0 || item.deposit_collected > 0) && <tr className="receipt-detail"><td colSpan={4}>
               {item.returned_bottles > 0 && `Returned bottles: ${item.returned_bottles}`}
               {item.returned_bottles > 0 && item.deposit_collected > 0 && " · "}

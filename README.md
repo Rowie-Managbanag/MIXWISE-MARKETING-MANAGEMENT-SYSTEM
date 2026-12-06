@@ -44,6 +44,8 @@ Migration `006_shift_cash_reconciliation.sql` records the location of advance/pa
 Migration `007_inventory_count_audits.sql` creates the audit history for owner-recorded physical stock counts; recorded quantities are compared with system stock without automatically changing inventory.
 Migration `008_suki_approval.sql` adds owner approval for Suki discounts, preserves existing valid discounts as approved, and normalizes legacy discounts outside the 0–100% range to standard pricing.
 
+For wholesale sales, an approved Suki discount supplies the default unit price. Warehouse cashiers can optionally adjust that price up to the standard wholesale price, but cannot go below the owner-approved discount floor; the actual price and discount are recorded on the sale and receipt.
+
 Wholesale deliveries are created against a completed sale in `pending` status, must be dispatched before completion, and record dispatch and confirmation timestamps. Warehouse staff record the driver's delivery confirmation.
 
 Cash advances move through `pending`, `approved`, `disbursed`, and `deducted` (or `rejected`) states. Only owners approve or reject requests; an authorized cashier records disbursement. Disbursement reduces the employee's wage balance, and payroll repays disbursed advances oldest first while carrying any remaining wage or advance balance forward.

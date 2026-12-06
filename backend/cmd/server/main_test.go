@@ -91,6 +91,31 @@ func TestCustomerSukiStatusRequiresOwnerApproval(t *testing.T) {
 	}
 }
 
+func TestValidAuthorizedSukiPrice(t *testing.T) {
+	tests := []struct {
+		name     string
+		base     float64
+		discount float64
+		price    float64
+		want     bool
+	}{
+		{name: "price at approved minimum", base: 100, discount: 10, price: 90, want: true},
+		{name: "partial discretionary adjustment", base: 100, discount: 10, price: 95, want: true},
+		{name: "standard price remains allowed", base: 100, discount: 10, price: 100, want: true},
+		{name: "below approved limit", base: 100, discount: 10, price: 89.99, want: false},
+		{name: "above standard wholesale price", base: 100, discount: 10, price: 100.01, want: false},
+		{name: "without approved discount", base: 100, discount: 0, price: 95, want: false},
+		{name: "fractional cent", base: 100, discount: 10, price: 95.001, want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := validAuthorizedSukiPrice(test.base, test.discount, test.price); got != test.want {
+				t.Fatalf("validAuthorizedSukiPrice(%v, %v, %v) = %t, want %t", test.base, test.discount, test.price, got, test.want)
+			}
+		})
+	}
+}
+
 func TestRequireRoleAllowsOwner(t *testing.T) {
 	secret := []byte("test-secret")
 	server := &Server{secret: secret}

@@ -746,6 +746,15 @@ func (s *Server) inventoryCounts(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func validAuthorizedSukiPrice(basePrice, discountPercent, requestedPrice float64) bool {
+	if discountPercent <= 0 || requestedPrice <= 0 ||
+		math.Round(requestedPrice*100)/100 != requestedPrice {
+		return false
+	}
+	minimumPrice := math.Round(basePrice*(1-discountPercent/100)*100) / 100
+	return requestedPrice >= minimumPrice && requestedPrice <= basePrice
+}
+
 func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		rows, err := s.queries.ListRecentSales(r.Context())
@@ -771,9 +780,10 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 			Location   string `json:"location"`
 			CustomerID *int64 `json:"customer_id"`
 			Items      []struct {
-				ProductID       int64 `json:"product_id"`
-				Quantity        int   `json:"quantity"`
-				ReturnedBottles int   `json:"returned_bottles"`
+				ProductID       int64    `json:"product_id"`
+				Quantity        int      `json:"quantity"`
+				ReturnedBottles int      `json:"returned_bottles"`
+				UnitPrice       *float64 `json:"unit_price"`
 			} `json:"items"`
 			Paid bool `json:"paid"`
 		}
@@ -808,12 +818,15 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 		queries := dbgen.New(tx)
 		var subtotal, discount, bottleDeposit float64
 		type saleItem struct {
-			name     string
-			id       int64
-			quantity int
-			price    float64
-			deposit  float64
-			returned int
+			name        string
+			id          int64
+			quantity    int
+			price       float64
+			basePrice   float64
+			discount    float64
+			manualPrice bool
+			deposit     float64
+			returned    int
 		}
 		items := make([]saleItem, 0, len(input.Items))
 		for _, item := range input.Items {
@@ -845,17 +858,29 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, 400, map[string]string{"error": "returned bottle count must be between zero and quantity"})
 				return
 			}
-			line := price * float64(item.Quantity)
+			basePrice := price
+			line := basePrice * float64(item.Quantity)
 			subtotal += line
+			sukiDiscount := 0.0
 			if input.SaleType == "wholesale" && input.CustomerID != nil {
-				sukiDiscount, err := queries.GetActiveCustomerDiscount(r.Context(), *input.CustomerID)
+				sukiDiscount, err = queries.GetActiveCustomerDiscount(r.Context(), *input.CustomerID)
 				if err == nil {
-					discount += line * sukiDiscount / 100
+					price = math.Round(basePrice*(1-sukiDiscount/100)*100) / 100
 				} else if !errors.Is(err, pgx.ErrNoRows) {
 					writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load customer discount"})
 					return
 				}
 			}
+			if item.UnitPrice != nil {
+				if input.SaleType != "wholesale" || input.Location != "warehouse" ||
+					input.CustomerID == nil || !validAuthorizedSukiPrice(basePrice, sukiDiscount, *item.UnitPrice) {
+					writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unit price override must be within the approved Suki discount"})
+					return
+				}
+				price = *item.UnitPrice
+			}
+			lineDiscount := (basePrice - price) * float64(item.Quantity)
+			discount += lineDiscount
 			bottleDeposit += deposit * float64(item.Quantity-item.ReturnedBottles)
 			available = stock - item.Quantity
 			if err = queries.UpdateInventoryForSale(r.Context(), dbgen.UpdateInventoryForSaleParams{
@@ -867,7 +892,8 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 			}
 			items = append(items, saleItem{
 				name: productName, id: item.ProductID, quantity: item.Quantity,
-				price: price, deposit: deposit, returned: item.ReturnedBottles,
+				price: price, basePrice: basePrice, discount: lineDiscount,
+				manualPrice: item.UnitPrice != nil, deposit: deposit, returned: item.ReturnedBottles,
 			})
 		}
 		total := subtotal - discount + bottleDeposit
@@ -908,7 +934,9 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 		for _, item := range items {
 			receiptItems = append(receiptItems, map[string]any{
 				"product": item.name, "quantity": item.quantity,
-				"unit_price": item.price, "line_total": item.price * float64(item.quantity),
+				"unit_price": item.price, "base_unit_price": item.basePrice,
+				"line_total": item.price * float64(item.quantity),
+				"discount":   item.discount, "manual_price_override": item.manualPrice,
 				"returned_bottles":  item.returned,
 				"deposit_collected": item.deposit * float64(item.quantity-item.returned),
 			})
