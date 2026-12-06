@@ -118,25 +118,66 @@ function Products() {
   );
 }
 
-function Inventory() {
+function Inventory({ user }) {
   const [items, setItems] = useState([]);
   const [products, setProducts] = useState([]);
-  const [form, setForm] = useState({ product_id: "", quantity: "1" });
+  const [transfers, setTransfers] = useState([]);
+  const [form, setForm] = useState({ items: [{ product_id: "", quantity: "1" }] });
   const [message, setMessage] = useState("");
   const lowStockItems = items.filter((item) => Number(item.quantity) <= Number(item.reorder_level));
   const load = () => {
     api("/api/inventory").then(setItems).catch(() => setItems([]));
     api("/api/products").then(setProducts).catch(() => setProducts([]));
+    api("/api/transfers").then(setTransfers).catch(() => setTransfers([]));
   };
   useEffect(load, []);
-  const transfer = async (event) => {
+  const updateTransferItem = (index, field, value) => {
+    setForm((current) => ({
+      ...current,
+      items: current.items.map((item, itemIndex) => itemIndex === index ? { ...item, [field]: value } : item),
+    }));
+  };
+  const requestTransfer = async (event) => {
     event.preventDefault();
     try {
-      await api("/api/transfers", { method: "POST", body: JSON.stringify({ product_id: Number(form.product_id), quantity: Number(form.quantity) }) });
-      setMessage("Stock transferred to the store.");
+      await api("/api/transfers", {
+        method: "POST",
+        body: JSON.stringify({ items: form.items.map((item) => ({ product_id: Number(item.product_id), quantity: Number(item.quantity) })) }),
+      });
+      setMessage("Transfer request submitted for warehouse review.");
+      setForm({ items: [{ product_id: "", quantity: "1" }] });
       load();
     } catch (err) { setMessage(err.message); }
   };
+  const updateTransfer = async (id, action, success) => {
+    try {
+      await api(`/api/transfers/${id}/${action}`, { method: "POST", body: JSON.stringify({}) });
+      setMessage(success);
+      load();
+    } catch (err) { setMessage(err.message); }
+  };
+  const canRequestTransfer = user.role === "owner" || user.role === "store_cashier";
+  const canReleaseTransfer = user.role === "owner" || user.role === "warehouse_cashier";
+  const canReceiveTransfer = user.role === "owner" || user.role === "store_cashier";
+  const transferRows = transfers.map((transfer) => {
+    const actions = [];
+    if (transfer.status === "requested" && canReleaseTransfer) {
+      actions.push(<button key="release" type="button" onClick={() => updateTransfer(transfer.id, "release", "Transfer released from warehouse.")}>Release</button>);
+      actions.push(<button key="reject" type="button" onClick={() => updateTransfer(transfer.id, "reject", "Transfer request rejected.")}>Reject</button>);
+    }
+    if (transfer.status === "released" && canReceiveTransfer) {
+      actions.push(<button key="receive" type="button" onClick={() => updateTransfer(transfer.id, "receive", "Transfer received at store.")}>Confirm receipt</button>);
+    }
+    return [
+      transfer.id,
+      transfer.items.map((item) => `${item.product} x ${item.quantity}`).join(", "),
+      transfer.requested_by,
+      transfer.status === "rejected" && transfer.rejection_reason ? `${transfer.status}: ${transfer.rejection_reason}` : transfer.status,
+      transfer.released_by || "—",
+      transfer.received_by || "—",
+      actions.length ? <div className="table-actions">{actions}</div> : "—",
+    ];
+  });
   return (
     <section>
       <div className="page-heading"><div><p className="eyebrow">Warehouse & store</p><h1>Inventory</h1></div></div>
@@ -146,12 +187,16 @@ function Inventory() {
           {item.product} at {item.location}: {item.quantity} remaining (reorder level: {item.reorder_level})
         </li>)}</ul>
       </div>}
-      <div className="two-column">
-        <article className="panel"><h2>Transfer to store</h2><form className="grid-form" onSubmit={transfer}>
-          <label>Product<select required value={form.product_id} onChange={(e) => setForm({ ...form, product_id: e.target.value })}><option value="">Select product</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-          <label>Quantity<input type="number" min="1" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} /></label>
-          <button type="submit">Transfer stock</button>
-        </form>{message && <p className="form-message">{message}</p>}</article>
+      <div className={`two-column ${canRequestTransfer ? "" : "single-column"}`}>
+        {canRequestTransfer && <article className="panel"><h2>Request stock transfer</h2><form className="grid-form" onSubmit={requestTransfer}>
+          {form.items.map((item, index) => <div className="transfer-item-row" key={index}>
+            <label>Product<select required value={item.product_id} onChange={(e) => updateTransferItem(index, "product_id", e.target.value)}><option value="">Select product</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+            <label>Quantity<input type="number" min="1" required value={item.quantity} onChange={(e) => updateTransferItem(index, "quantity", e.target.value)} /></label>
+            {form.items.length > 1 && <button type="button" className="remove-transfer-item" onClick={() => setForm((current) => ({ ...current, items: current.items.filter((_, itemIndex) => itemIndex !== index) }))}>Remove</button>}
+          </div>)}
+          <button type="button" className="add-transfer-item" onClick={() => setForm((current) => ({ ...current, items: [...current.items, { product_id: "", quantity: "1" }] }))}>Add another product</button>
+          <button type="submit">Submit request</button>
+        </form></article>}
         <article className="panel"><h2>Stock by location</h2><DataTable headers={["Location","Product","Quantity","Empty bottles","Reorder level","Status"]} rows={items.map((i) => [
           i.location,
           i.product,
@@ -163,6 +208,11 @@ function Inventory() {
           </span>,
         ])} /></article>
       </div>
+      <article className="panel transfer-history">
+        <h2>Stock transfer requests</h2>
+        <DataTable headers={["Transfer","Items","Requested by","Status","Released by","Received by","Actions"]} rows={transferRows} />
+      </article>
+      {message && <p className="form-message" role="status">{message}</p>}
     </section>
   );
 }
@@ -415,7 +465,7 @@ function App() {
         <header className="topbar"><span>{user.role.replace("_"," ").replace("_"," ")}</span><div className="avatar">{user.name.charAt(0)}</div></header>
         {page === "dashboard" && <Dashboard />}
         {page === "sales" && <Sales />}
-        {page === "inventory" && <Inventory />}
+        {page === "inventory" && <Inventory user={user} />}
         {page === "products" && <Products />}
         {page === "operations" && <Operations />}
         {page === "payroll" && <Payroll />}

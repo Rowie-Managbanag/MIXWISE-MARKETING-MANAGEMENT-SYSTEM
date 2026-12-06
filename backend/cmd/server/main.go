@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -31,6 +32,64 @@ type Claims struct {
 	UserID int64  `json:"user_id"`
 	Role   string `json:"role"`
 	jwt.RegisteredClaims
+}
+
+type transferRequestItem struct {
+	ProductID int64 `json:"product_id"`
+	Quantity  int   `json:"quantity"`
+}
+
+type stockTransferItem struct {
+	ProductID int64  `json:"product_id"`
+	Product   string `json:"product"`
+	Quantity  int    `json:"quantity"`
+}
+
+type stockTransferRecord struct {
+	ID              int64               `json:"id"`
+	SourceLocation  string              `json:"source_location"`
+	Destination     string              `json:"destination_location"`
+	Status          string              `json:"status"`
+	RequestedBy     string              `json:"requested_by"`
+	ReleasedBy      string              `json:"released_by"`
+	ReceivedBy      string              `json:"received_by"`
+	RejectedBy      string              `json:"rejected_by"`
+	RejectionReason string              `json:"rejection_reason"`
+	RequestedAt     time.Time           `json:"requested_at"`
+	ReleasedAt      *time.Time          `json:"released_at"`
+	ReceivedAt      *time.Time          `json:"received_at"`
+	RejectedAt      *time.Time          `json:"rejected_at"`
+	Items           []stockTransferItem `json:"items"`
+}
+
+func validTransferItems(items []transferRequestItem) bool {
+	if len(items) == 0 {
+		return false
+	}
+	seen := make(map[int64]struct{}, len(items))
+	for _, item := range items {
+		if item.ProductID <= 0 || item.Quantity <= 0 {
+			return false
+		}
+		if _, exists := seen[item.ProductID]; exists {
+			return false
+		}
+		seen[item.ProductID] = struct{}{}
+	}
+	return true
+}
+
+func transferRoleAllowed(role, action string) bool {
+	switch action {
+	case "request":
+		return role == "owner" || role == "store_cashier"
+	case "release", "reject":
+		return role == "owner" || role == "warehouse_cashier"
+	case "receive":
+		return role == "owner" || role == "store_cashier"
+	default:
+		return false
+	}
 }
 
 func main() {
@@ -60,6 +119,9 @@ func main() {
 	mux.HandleFunc("/api/inventory", s.cors(s.requireAuth(s.inventory)))
 	mux.HandleFunc("/api/sales", s.cors(s.requireAuth(s.sales)))
 	mux.HandleFunc("/api/transfers", s.cors(s.requireAuth(s.transfers)))
+	mux.HandleFunc("/api/transfers/{id}/release", s.cors(s.requireAuth(s.releaseTransfer)))
+	mux.HandleFunc("/api/transfers/{id}/receive", s.cors(s.requireAuth(s.receiveTransfer)))
+	mux.HandleFunc("/api/transfers/{id}/reject", s.cors(s.requireAuth(s.rejectTransfer)))
 	mux.HandleFunc("/api/employees", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.employees))))
 	mux.HandleFunc("/api/attendance", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.attendance))))
 	mux.HandleFunc("/api/expenses", s.cors(s.requireAuth(s.requireOneOfRoles([]string{"owner", "warehouse_cashier", "store_cashier"}, s.expenses))))
@@ -507,61 +569,394 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) transfers(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeJSON(w, 405, map[string]string{"error": "method not allowed"})
-		return
+	switch r.Method {
+	case http.MethodGet:
+		rows, err := s.db.Query(r.Context(), `
+			SELECT t.id,t.source_location,t.destination_location,t.status,
+			       requester.name,COALESCE(releaser.name,''),COALESCE(receiver.name,''),
+			       COALESCE(rejecter.name,''),t.rejection_reason,t.requested_at,
+			       t.released_at,t.received_at,t.rejected_at,
+			       i.product_id,p.name,i.quantity
+			FROM stock_transfers t
+			JOIN users requester ON requester.id=t.requested_by
+			LEFT JOIN users releaser ON releaser.id=t.released_by
+			LEFT JOIN users receiver ON receiver.id=t.received_by
+			LEFT JOIN users rejecter ON rejecter.id=t.rejected_by
+			JOIN stock_transfer_items i ON i.transfer_id=t.id
+			JOIN products p ON p.id=i.product_id
+			ORDER BY t.requested_at DESC,t.id DESC,i.id
+		`)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load transfers"})
+			return
+		}
+		defer rows.Close()
+		transfers := make([]*stockTransferRecord, 0)
+		byID := make(map[int64]*stockTransferRecord)
+		for rows.Next() {
+			var transfer stockTransferRecord
+			var item stockTransferItem
+			if err := rows.Scan(
+				&transfer.ID, &transfer.SourceLocation, &transfer.Destination, &transfer.Status,
+				&transfer.RequestedBy, &transfer.ReleasedBy, &transfer.ReceivedBy, &transfer.RejectedBy,
+				&transfer.RejectionReason, &transfer.RequestedAt, &transfer.ReleasedAt,
+				&transfer.ReceivedAt, &transfer.RejectedAt, &item.ProductID, &item.Product, &item.Quantity,
+			); err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read transfers"})
+				return
+			}
+			record, exists := byID[transfer.ID]
+			if !exists {
+				transfer.Items = make([]stockTransferItem, 0)
+				record = &transfer
+				byID[transfer.ID] = record
+				transfers = append(transfers, record)
+			}
+			record.Items = append(record.Items, item)
+		}
+		if err := rows.Err(); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read transfers"})
+			return
+		}
+		writeJSON(w, http.StatusOK, transfers)
+	case http.MethodPost:
+		s.requestTransfer(w, r)
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 	}
+}
+
+func (s *Server) requestTransfer(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		ProductID int64 `json:"product_id"`
-		Quantity  int   `json:"quantity"`
+		Items []transferRequestItem `json:"items"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Quantity <= 0 {
-		writeJSON(w, 400, map[string]string{"error": "invalid transfer"})
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input); err != nil || !validTransferItems(input.Items) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "transfer requires unique products and positive quantities"})
 		return
 	}
 	claims, ok := claimsFromRequest(r, s.secret)
-	if !ok || (claims.Role != "owner" && claims.Role != "warehouse_cashier") {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the owner or warehouse cashier can transfer stock"})
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	if !transferRoleAllowed(claims.Role, "request") {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the owner or store cashier can request transfers"})
+		return
+	}
+
+	tx, err := s.db.Begin(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not start transfer request"})
+		return
+	}
+	defer tx.Rollback(r.Context())
+
+	var transferID int64
+	err = tx.QueryRow(r.Context(), `
+		INSERT INTO stock_transfers(source_location,destination_location,status,requested_by)
+		VALUES('warehouse','store','requested',$1)
+		RETURNING id
+	`, claims.UserID).Scan(&transferID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not create transfer request"})
+		return
+	}
+	for _, item := range input.Items {
+		tag, err := tx.Exec(r.Context(), `
+			INSERT INTO stock_transfer_items(transfer_id,product_id,quantity)
+			SELECT $1,id,$3 FROM products WHERE id=$2 AND active=true
+		`, transferID, item.ProductID, item.Quantity)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not add transfer item"})
+			return
+		}
+		if tag.RowsAffected() == 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "transfer product not found or inactive"})
+			return
+		}
+	}
+	if _, err = tx.Exec(r.Context(), `
+		INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details)
+		VALUES($1,'requested','stock_transfer',$2,'stock transfer requested')
+	`, claims.UserID, transferID); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record transfer audit"})
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save transfer request"})
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"id": transferID, "status": "requested"})
+}
+
+func transferIDFromRequest(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid transfer id"})
+		return 0, false
+	}
+	return id, true
+}
+
+func transferStatus(tx pgx.Tx, r *http.Request, id int64) (string, bool, error) {
+	var status string
+	err := tx.QueryRow(r.Context(), `SELECT status FROM stock_transfers WHERE id=$1 FOR UPDATE`, id).Scan(&status)
+	if err == pgx.ErrNoRows {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return status, true, nil
+}
+
+func loadTransferItems(tx pgx.Tx, r *http.Request, id int64) ([]transferRequestItem, error) {
+	rows, err := tx.Query(r.Context(), `SELECT product_id,quantity FROM stock_transfer_items WHERE transfer_id=$1 ORDER BY id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]transferRequestItem, 0)
+	for rows.Next() {
+		var item transferRequestItem
+		if err := rows.Scan(&item.ProductID, &item.Quantity); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func (s *Server) releaseTransfer(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	id, ok := transferIDFromRequest(w, r)
+	if !ok {
+		return
+	}
+	claims, ok := claimsFromRequest(r, s.secret)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	if !transferRoleAllowed(claims.Role, "release") {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the owner or warehouse cashier can release transfers"})
 		return
 	}
 	tx, err := s.db.Begin(r.Context())
 	if err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not start transfer release"})
 		return
 	}
 	defer tx.Rollback(r.Context())
-	var warehouseQty int
-	if err := tx.QueryRow(r.Context(), `SELECT quantity FROM inventory WHERE location='warehouse' AND product_id=$1`, input.ProductID).Scan(&warehouseQty); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "warehouse stock not found"})
-		return
-	}
-	if warehouseQty < input.Quantity {
-		writeJSON(w, 400, map[string]string{"error": "insufficient warehouse stock"})
-		return
-	}
-	if _, err = tx.Exec(r.Context(), `UPDATE inventory SET quantity=quantity-$1 WHERE location='warehouse' AND product_id=$2`, input.Quantity, input.ProductID); err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
-		return
-	}
-	_, err = tx.Exec(r.Context(), `INSERT INTO inventory(location,product_id,quantity,empty_bottles) VALUES('store',$1,$2,0) ON CONFLICT(location,product_id) DO UPDATE SET quantity=inventory.quantity+EXCLUDED.quantity`, input.ProductID, input.Quantity)
+	status, exists, err := transferStatus(tx, r, id)
 	if err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load transfer"})
 		return
 	}
-	reference := fmt.Sprintf("transfer:%d", time.Now().UnixNano())
-	if err = s.recordStockTransaction(r, tx, "warehouse", input.ProductID, "transfer_out", -input.Quantity, reference, nil); err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
+	if !exists {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "transfer not found"})
 		return
 	}
-	if err = s.recordStockTransaction(r, tx, "store", input.ProductID, "transfer_in", input.Quantity, reference, nil); err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
+	if status != "requested" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "only requested transfers can be released"})
+		return
+	}
+	items, err := loadTransferItems(tx, r, id)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load transfer items"})
+		return
+	}
+	reference := fmt.Sprintf("transfer:%d", id)
+	for _, item := range items {
+		var remaining int
+		err = tx.QueryRow(r.Context(), `
+			UPDATE inventory SET quantity=quantity-$1
+			WHERE location='warehouse' AND product_id=$2 AND quantity >= $1
+			RETURNING quantity
+		`, item.Quantity, item.ProductID).Scan(&remaining)
+		if err == pgx.ErrNoRows {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "insufficient warehouse stock for transfer"})
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update warehouse inventory"})
+			return
+		}
+		if err = s.recordStockTransaction(r, tx, "warehouse", item.ProductID, "transfer_out", -item.Quantity, reference, nil); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record warehouse movement"})
+			return
+		}
+	}
+	if _, err = tx.Exec(r.Context(), `
+		UPDATE stock_transfers SET status='released',released_by=$1,released_at=NOW()
+		WHERE id=$2 AND status='requested'
+	`, claims.UserID, id); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not release transfer"})
+		return
+	}
+	if _, err = tx.Exec(r.Context(), `
+		INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details)
+		VALUES($1,'released','stock_transfer',$2,'warehouse stock released')
+	`, claims.UserID, id); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record transfer audit"})
 		return
 	}
 	if err = tx.Commit(r.Context()); err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save transfer release"})
 		return
 	}
-	writeJSON(w, 201, map[string]string{"message": "stock transfer completed"})
+	writeJSON(w, http.StatusOK, map[string]string{"status": "released"})
+}
+
+func (s *Server) receiveTransfer(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	id, ok := transferIDFromRequest(w, r)
+	if !ok {
+		return
+	}
+	claims, ok := claimsFromRequest(r, s.secret)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	if !transferRoleAllowed(claims.Role, "receive") {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the owner or store cashier can receive transfers"})
+		return
+	}
+	tx, err := s.db.Begin(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not start transfer receipt"})
+		return
+	}
+	defer tx.Rollback(r.Context())
+	status, exists, err := transferStatus(tx, r, id)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load transfer"})
+		return
+	}
+	if !exists {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "transfer not found"})
+		return
+	}
+	if status != "released" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "only released transfers can be received"})
+		return
+	}
+	items, err := loadTransferItems(tx, r, id)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load transfer items"})
+		return
+	}
+	reference := fmt.Sprintf("transfer:%d", id)
+	for _, item := range items {
+		_, err = tx.Exec(r.Context(), `
+			INSERT INTO inventory(location,product_id,quantity,empty_bottles)
+			VALUES('store',$1,$2,0)
+			ON CONFLICT(location,product_id)
+			DO UPDATE SET quantity=inventory.quantity+EXCLUDED.quantity
+		`, item.ProductID, item.Quantity)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update store inventory"})
+			return
+		}
+		if err = s.recordStockTransaction(r, tx, "store", item.ProductID, "transfer_in", item.Quantity, reference, nil); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record store movement"})
+			return
+		}
+	}
+	if _, err = tx.Exec(r.Context(), `
+		UPDATE stock_transfers SET status='completed',received_by=$1,received_at=NOW()
+		WHERE id=$2 AND status='released'
+	`, claims.UserID, id); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not complete transfer"})
+		return
+	}
+	if _, err = tx.Exec(r.Context(), `
+		INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details)
+		VALUES($1,'received','stock_transfer',$2,'store receipt confirmed')
+	`, claims.UserID, id); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record transfer audit"})
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save transfer receipt"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "completed"})
+}
+
+func (s *Server) rejectTransfer(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	id, ok := transferIDFromRequest(w, r)
+	if !ok {
+		return
+	}
+	claims, ok := claimsFromRequest(r, s.secret)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	if !transferRoleAllowed(claims.Role, "reject") {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the owner or warehouse cashier can reject transfers"})
+		return
+	}
+	var input struct {
+		Reason string `json:"reason"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&input); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid rejection reason"})
+		return
+	}
+	tx, err := s.db.Begin(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not start transfer rejection"})
+		return
+	}
+	defer tx.Rollback(r.Context())
+	status, exists, err := transferStatus(tx, r, id)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load transfer"})
+		return
+	}
+	if !exists {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "transfer not found"})
+		return
+	}
+	if status != "requested" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "only requested transfers can be rejected"})
+		return
+	}
+	if _, err = tx.Exec(r.Context(), `
+		UPDATE stock_transfers SET status='rejected',rejected_by=$1,rejected_at=NOW(),rejection_reason=$2
+		WHERE id=$3 AND status='requested'
+	`, claims.UserID, input.Reason, id); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not reject transfer"})
+		return
+	}
+	if _, err = tx.Exec(r.Context(), `
+		INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details)
+		VALUES($1,'rejected','stock_transfer',$2,$3)
+	`, claims.UserID, id, input.Reason); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record transfer audit"})
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save transfer rejection"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "rejected"})
 }
 
 func (s *Server) employees(w http.ResponseWriter, r *http.Request) {

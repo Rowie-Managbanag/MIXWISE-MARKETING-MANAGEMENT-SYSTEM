@@ -124,3 +124,50 @@ func TestRequireOneOfRolesAllowsWarehouseCashier(t *testing.T) {
 		t.Fatalf("expected status 200, got %d", response.Code)
 	}
 }
+
+func TestValidTransferItems(t *testing.T) {
+	tests := []struct {
+		name  string
+		items []transferRequestItem
+		valid bool
+	}{
+		{name: "one positive item", items: []transferRequestItem{{ProductID: 1, Quantity: 2}}, valid: true},
+		{name: "empty items", items: []transferRequestItem{}, valid: false},
+		{name: "zero product", items: []transferRequestItem{{ProductID: 0, Quantity: 2}}, valid: false},
+		{name: "zero quantity", items: []transferRequestItem{{ProductID: 1, Quantity: 0}}, valid: false},
+		{name: "duplicate product", items: []transferRequestItem{{ProductID: 1, Quantity: 2}, {ProductID: 1, Quantity: 3}}, valid: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := validTransferItems(test.items); got != test.valid {
+				t.Fatalf("validTransferItems() = %t, want %t", got, test.valid)
+			}
+		})
+	}
+}
+
+func TestTransferRolePermissions(t *testing.T) {
+	tests := []struct {
+		role   string
+		action string
+		allow  bool
+	}{
+		{role: "store_cashier", action: "request", allow: true},
+		{role: "warehouse_cashier", action: "request", allow: false},
+		{role: "warehouse_cashier", action: "release", allow: true},
+		{role: "store_cashier", action: "release", allow: false},
+		{role: "store_cashier", action: "receive", allow: true},
+		{role: "warehouse_cashier", action: "receive", allow: false},
+		{role: "owner", action: "release", allow: true},
+		{role: "owner", action: "unknown", allow: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.role+"/"+test.action, func(t *testing.T) {
+			if got := transferRoleAllowed(test.role, test.action); got != test.allow {
+				t.Fatalf("transferRoleAllowed(%q, %q) = %t, want %t", test.role, test.action, got, test.allow)
+			}
+		})
+	}
+}

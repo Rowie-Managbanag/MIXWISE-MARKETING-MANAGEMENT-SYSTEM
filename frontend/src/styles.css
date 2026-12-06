@@ -52,7 +52,17 @@ button:hover { background: #164936; }
 .stock-status { display: inline-block; padding: 4px 8px; border-radius: 999px; font-size: 12px; font-weight: 800; white-space: nowrap; }
 .stock-status.low { background: #fff0d6; color: #8a570d; }
 .stock-status.available { background: #e7f4ec; color: #256843; }
+.transfer-history { margin-top: 16px; }
+.table-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.table-actions button { height: 34px; padding: 0 10px; font-size: 12px; }
+.transfer-item-row { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0,1fr) 100px auto; align-items: end; gap: 10px; }
+.transfer-item-row button { height: 44px; padding: 0 12px; }
+.remove-transfer-item { background: #7d3c36; }
+.remove-transfer-item:hover { background: #652e29; }
+.add-transfer-item { grid-column: 1 / -1; background: #edf2ef; color: #355a49; }
+.add-transfer-item:hover { background: #dce8e1; }
 .two-column { display: grid; grid-template-columns: 380px 1fr; gap: 16px; }
+.two-column.single-column { grid-template-columns: 1fr; }
 .grid-form { grid-template-columns: repeat(2, minmax(0,1fr)); }
 .grid-form button { grid-column: 1 / -1; }
 .form-message { color: #346a54; font-size: 13px; }
