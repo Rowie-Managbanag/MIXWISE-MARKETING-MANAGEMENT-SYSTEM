@@ -446,8 +446,12 @@ func (s *Server) audit(r *http.Request, action, entityType string, entityID int6
 	if !ok {
 		return
 	}
-	_, _ = s.db.Exec(r.Context(), `INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details) VALUES($1,$2,$3,$4,$5)`,
-		claims.UserID, action, entityType, entityID, details)
+	if err := s.queries.CreateAuditLog(r.Context(), dbgen.CreateAuditLogParams{
+		ActorID: claims.UserID, Action: action, EntityType: entityType,
+		EntityID: entityID, Details: details,
+	}); err != nil {
+		log.Printf("could not write audit log: %v", err)
+	}
 }
 
 func (s *Server) recordStockTransaction(r *http.Request, tx pgx.Tx, location string, productID int64, transactionType string, quantity int, reference string, unitCost *float64) error {

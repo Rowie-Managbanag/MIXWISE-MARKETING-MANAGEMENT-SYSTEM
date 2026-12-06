@@ -58,6 +58,16 @@ INSERT INTO users (name, username, password_hash, role)
 VALUES ('System Owner', 'owner', sqlc.arg(password_hash), 'owner')
 ON CONFLICT (username) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
+-- name: CreateAuditLog :exec
+INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+VALUES (
+    sqlc.arg(actor_id)::bigint,
+    sqlc.arg(action),
+    sqlc.arg(entity_type),
+    sqlc.arg(entity_id)::bigint,
+    sqlc.arg(details)::text
+);
+
 -- name: RecordAttendance :exec
 INSERT INTO attendance (employee_id, work_date, time_in)
 VALUES (sqlc.arg(employee_id)::bigint, CURRENT_DATE, NOW())

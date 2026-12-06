@@ -9,6 +9,7 @@ import (
 )
 
 type Querier interface {
+	CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) error
 	CreateCustomer(ctx context.Context, arg CreateCustomerParams) (int64, error)
 	CreateDelivery(ctx context.Context, arg CreateDeliveryParams) (int64, error)
 	CreateEmployee(ctx context.Context, arg CreateEmployeeParams) error

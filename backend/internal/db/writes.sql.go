@@ -9,6 +9,36 @@ import (
 	"context"
 )
 
+const createAuditLog = `-- name: CreateAuditLog :exec
+INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+VALUES (
+    $1::bigint,
+    $2,
+    $3,
+    $4::bigint,
+    $5::text
+)
+`
+
+type CreateAuditLogParams struct {
+	ActorID    int64  `json:"actor_id"`
+	Action     string `json:"action"`
+	EntityType string `json:"entity_type"`
+	EntityID   int64  `json:"entity_id"`
+	Details    string `json:"details"`
+}
+
+func (q *Queries) CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) error {
+	_, err := q.db.Exec(ctx, createAuditLog,
+		arg.ActorID,
+		arg.Action,
+		arg.EntityType,
+		arg.EntityID,
+		arg.Details,
+	)
+	return err
+}
+
 const createCustomer = `-- name: CreateCustomer :one
 INSERT INTO customers (name, phone, suki_discount)
 VALUES (
