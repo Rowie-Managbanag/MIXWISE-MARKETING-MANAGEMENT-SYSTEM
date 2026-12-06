@@ -851,7 +851,10 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if item.Quantity > stock {
-				writeJSON(w, 400, map[string]string{"error": "requested quantity exceeds available stock"})
+				writeJSON(w, http.StatusBadRequest, map[string]any{
+					"error":              fmt.Sprintf("requested quantity exceeds available stock; %d available", stock),
+					"available_quantity": stock,
+				})
 				return
 			}
 			if item.ReturnedBottles < 0 || item.ReturnedBottles > item.Quantity {

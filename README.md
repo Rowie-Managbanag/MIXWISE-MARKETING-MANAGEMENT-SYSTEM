@@ -48,6 +48,7 @@ Payroll displays recent attendance with time-in/out, worked hours, half-day stat
 Only the Owner creates employee profiles; the Owner and cashiers can record their attendance.
 
 For wholesale sales, an approved Suki discount supplies the default unit price. Warehouse cashiers can optionally adjust that price up to the standard wholesale price, but cannot go below the owner-approved discount floor; the actual price and discount are recorded on the sale and receipt.
+If a requested quantity exceeds stock, checkout returns the available quantity so the cashier can revise the order before submitting again.
 
 Wholesale deliveries are created against a completed sale in `pending` status, must be dispatched before completion, and record dispatch and confirmation timestamps. Warehouse staff record the driver's delivery confirmation.
 
