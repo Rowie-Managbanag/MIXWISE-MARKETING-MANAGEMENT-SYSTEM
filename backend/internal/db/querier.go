@@ -18,6 +18,7 @@ type Querier interface {
 	GetUserForLogin(ctx context.Context, username string) (GetUserForLoginRow, error)
 	ListActiveCustomers(ctx context.Context) ([]ListActiveCustomersRow, error)
 	ListActiveProducts(ctx context.Context) ([]ListActiveProductsRow, error)
+	ListBottleReturns(ctx context.Context) ([]ListBottleReturnsRow, error)
 	ListCashAdvances(ctx context.Context) ([]ListCashAdvancesRow, error)
 	ListDamagedStock(ctx context.Context) ([]ListDamagedStockRow, error)
 	ListDeliveries(ctx context.Context) ([]ListDeliveriesRow, error)
@@ -28,6 +29,7 @@ type Querier interface {
 	ListRecentExpenses(ctx context.Context) ([]ListRecentExpensesRow, error)
 	ListRecentSales(ctx context.Context) ([]ListRecentSalesRow, error)
 	ListRecentShifts(ctx context.Context) ([]ListRecentShiftsRow, error)
+	ListStockTransferItems(ctx context.Context) ([]ListStockTransferItemsRow, error)
 	ListSuppliers(ctx context.Context) ([]ListSuppliersRow, error)
 	ListUsers(ctx context.Context) ([]ListUsersRow, error)
 	UpdateProductPrices(ctx context.Context, arg UpdateProductPricesParams) error

@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
 	dbgen "mixwise/backend/internal/db"
@@ -64,6 +65,14 @@ type stockTransferRecord struct {
 	ReceivedAt      *time.Time          `json:"received_at"`
 	RejectedAt      *time.Time          `json:"rejected_at"`
 	Items           []stockTransferItem `json:"items"`
+}
+
+func optionalTimestamp(value pgtype.Timestamptz) *time.Time {
+	if !value.Valid {
+		return nil
+	}
+	timestamp := value.Time
+	return &timestamp
 }
 
 func validTransferItems(items []transferRequestItem) bool {
@@ -747,52 +756,41 @@ func (s *Server) sales(w http.ResponseWriter, r *http.Request) {
 func (s *Server) transfers(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		rows, err := s.db.Query(r.Context(), `
-			SELECT t.id,t.source_location,t.destination_location,t.status,
-			       requester.name,COALESCE(releaser.name,''),COALESCE(receiver.name,''),
-			       COALESCE(rejecter.name,''),t.rejection_reason,t.requested_at,
-			       t.released_at,t.received_at,t.rejected_at,
-			       i.product_id,p.name,i.quantity
-			FROM stock_transfers t
-			JOIN users requester ON requester.id=t.requested_by
-			LEFT JOIN users releaser ON releaser.id=t.released_by
-			LEFT JOIN users receiver ON receiver.id=t.received_by
-			LEFT JOIN users rejecter ON rejecter.id=t.rejected_by
-			JOIN stock_transfer_items i ON i.transfer_id=t.id
-			JOIN products p ON p.id=i.product_id
-			ORDER BY t.requested_at DESC,t.id DESC,i.id
-		`)
+		rows, err := s.queries.ListStockTransferItems(r.Context())
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load transfers"})
 			return
 		}
-		defer rows.Close()
 		transfers := make([]*stockTransferRecord, 0)
 		byID := make(map[int64]*stockTransferRecord)
-		for rows.Next() {
-			var transfer stockTransferRecord
-			var item stockTransferItem
-			if err := rows.Scan(
-				&transfer.ID, &transfer.SourceLocation, &transfer.Destination, &transfer.Status,
-				&transfer.RequestedBy, &transfer.ReleasedBy, &transfer.ReceivedBy, &transfer.RejectedBy,
-				&transfer.RejectionReason, &transfer.RequestedAt, &transfer.ReleasedAt,
-				&transfer.ReceivedAt, &transfer.RejectedAt, &item.ProductID, &item.Product, &item.Quantity,
-			); err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read transfers"})
-				return
+		for _, row := range rows {
+			item := stockTransferItem{
+				ProductID: row.ProductID,
+				Product:   row.Product,
+				Quantity:  int(row.Quantity),
 			}
-			record, exists := byID[transfer.ID]
+			record, exists := byID[row.ID]
 			if !exists {
-				transfer.Items = make([]stockTransferItem, 0)
-				record = &transfer
-				byID[transfer.ID] = record
+				record = &stockTransferRecord{
+					ID:              row.ID,
+					SourceLocation:  row.SourceLocation,
+					Destination:     row.DestinationLocation,
+					Status:          row.Status,
+					RequestedBy:     row.RequestedBy,
+					ReleasedBy:      row.ReleasedBy,
+					ReceivedBy:      row.ReceivedBy,
+					RejectedBy:      row.RejectedBy,
+					RejectionReason: row.RejectionReason,
+					RequestedAt:     row.RequestedAt.Time,
+					ReleasedAt:      optionalTimestamp(row.ReleasedAt),
+					ReceivedAt:      optionalTimestamp(row.ReceivedAt),
+					RejectedAt:      optionalTimestamp(row.RejectedAt),
+					Items:           make([]stockTransferItem, 0),
+				}
+				byID[row.ID] = record
 				transfers = append(transfers, record)
 			}
 			record.Items = append(record.Items, item)
-		}
-		if err := rows.Err(); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read transfers"})
-			return
 		}
 		writeJSON(w, http.StatusOK, transfers)
 	case http.MethodPost:
@@ -1508,38 +1506,20 @@ func (s *Server) purchases(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) bottleReturns(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		rows, err := s.db.Query(r.Context(), `
-			SELECT br.id,br.location,COALESCE(p.name,''),br.quantity,
-			       br.deposit_amount::text,br.refund_amount::text,
-			       COALESCE(br.receipt_reference,''),br.created_at
-			FROM bottle_returns br
-			LEFT JOIN products p ON p.id=br.product_id
-			ORDER BY br.created_at DESC LIMIT 100
-		`)
+		rows, err := s.queries.ListBottleReturns(r.Context())
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load bottle returns"})
 			return
 		}
-		defer rows.Close()
-		items := make([]map[string]any, 0)
-		for rows.Next() {
-			var id int64
-			var location, product, deposit, refund, reference string
-			var quantity int
-			var created time.Time
-			if err := rows.Scan(&id, &location, &product, &quantity, &deposit, &refund, &reference, &created); err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read bottle returns"})
-				return
-			}
+		items := make([]map[string]any, 0, len(rows))
+		for _, bottleReturn := range rows {
 			items = append(items, map[string]any{
-				"id": id, "location": location, "product": product, "quantity": quantity,
-				"deposit_amount": json.Number(deposit), "refund_amount": json.Number(refund),
-				"receipt_reference": reference, "created_at": created,
+				"id": bottleReturn.ID, "location": bottleReturn.Location,
+				"product": bottleReturn.Product, "quantity": bottleReturn.Quantity,
+				"deposit_amount":    json.Number(bottleReturn.DepositAmount),
+				"refund_amount":     json.Number(bottleReturn.RefundAmount),
+				"receipt_reference": bottleReturn.ReceiptReference, "created_at": bottleReturn.CreatedAt,
 			})
-		}
-		if err := rows.Err(); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read bottle returns"})
-			return
 		}
 		writeJSON(w, http.StatusOK, items)
 		return
