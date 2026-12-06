@@ -2315,86 +2315,48 @@ func (s *Server) reports(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	var startParam, endParam any
-	if filters.StartDate != nil {
-		startParam = *filters.StartDate
-	}
-	if filters.EndDate != nil {
-		endParam = *filters.EndDate
-	}
-	var salesTotal, purchaseCost, payrollCost float64
-	if err := s.db.QueryRow(r.Context(), `
-		SELECT COALESCE(SUM(total),0)
-		FROM sales
-		WHERE status='completed'
-		  AND ($1::date IS NULL OR created_at >= $1::date)
-		  AND ($2::date IS NULL OR created_at < $2::date + INTERVAL '1 day')
-		  AND ($3::text='all' OR location=$3)
-	`, startParam, endParam, filters.Location).Scan(&salesTotal); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not calculate filtered sales"})
-		return
-	}
-	if err := s.db.QueryRow(r.Context(), `
-		SELECT COALESCE(SUM(total_cost),0)
-		FROM purchase_orders
-		WHERE status='completed'
-		  AND ($1::date IS NULL OR COALESCE(received_at,created_at) >= $1::date)
-		  AND ($2::date IS NULL OR COALESCE(received_at,created_at) < $2::date + INTERVAL '1 day')
-		  AND ($3::text='all' OR $3='warehouse')
-	`, startParam, endParam, filters.Location).Scan(&purchaseCost); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not calculate filtered purchase costs"})
-		return
-	}
-	if err := s.db.QueryRow(r.Context(), `
-		SELECT COALESCE(SUM(net_amount),0)
-		FROM payroll_payouts
-		WHERE ($1::date IS NULL OR paid_at >= $1::date)
-		  AND ($2::date IS NULL OR paid_at < $2::date + INTERVAL '1 day')
-	`, startParam, endParam).Scan(&payrollCost); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not calculate filtered payroll costs"})
-		return
-	}
-	rows, err := s.db.Query(r.Context(), `
-		SELECT p.name,COALESCE(SUM(si.quantity),0) AS units
-		FROM sale_items si
-		JOIN products p ON p.id=si.product_id
-		JOIN sales s ON s.id=si.sale_id
-		WHERE s.status='completed'
-		  AND ($1::date IS NULL OR s.created_at >= $1::date)
-		  AND ($2::date IS NULL OR s.created_at < $2::date + INTERVAL '1 day')
-		  AND ($3::text='all' OR s.location=$3)
-		GROUP BY p.id,p.name
-		ORDER BY units DESC,p.name
-	`, startParam, endParam, filters.Location)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load filtered product movement"})
-		return
-	}
-	defer rows.Close()
-	movement := make([]map[string]any, 0)
-	for rows.Next() {
-		var name string
-		var units int64
-		if err := rows.Scan(&name, &units); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read filtered product movement"})
-			return
-		}
-		movement = append(movement, map[string]any{"product": name, "units_sold": units})
-	}
-	if err := rows.Err(); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read filtered product movement"})
-		return
-	}
-	var estimatedProfit any
-	if filters.Location == "all" {
-		estimatedProfit = salesTotal - purchaseCost - payrollCost
-	}
 	startDate, endDate := "", ""
 	if filters.StartDate != nil {
 		startDate = filters.StartDate.Format("2006-01-02")
 	}
 	if filters.EndDate != nil {
 		endDate = filters.EndDate.Format("2006-01-02")
+	}
+	salesTotal, err := s.queries.GetReportSales(r.Context(), dbgen.GetReportSalesParams{
+		StartDate: startDate, EndDate: endDate, Location: filters.Location,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not calculate filtered sales"})
+		return
+	}
+	purchaseCost, err := s.queries.GetReportPurchaseCost(r.Context(), dbgen.GetReportPurchaseCostParams{
+		StartDate: startDate, EndDate: endDate, Location: filters.Location,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not calculate filtered purchase costs"})
+		return
+	}
+	payrollCost, err := s.queries.GetReportPayrollCost(r.Context(), dbgen.GetReportPayrollCostParams{
+		StartDate: startDate, EndDate: endDate,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not calculate filtered payroll costs"})
+		return
+	}
+	rows, err := s.queries.GetReportProductMovement(r.Context(), dbgen.GetReportProductMovementParams{
+		StartDate: startDate, EndDate: endDate, Location: filters.Location,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load filtered product movement"})
+		return
+	}
+	movement := make([]map[string]any, 0)
+	for _, row := range rows {
+		movement = append(movement, map[string]any{"product": row.Product, "units_sold": row.UnitsSold})
+	}
+	var estimatedProfit any
+	if filters.Location == "all" {
+		estimatedProfit = salesTotal - purchaseCost - payrollCost
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"filters": map[string]any{
