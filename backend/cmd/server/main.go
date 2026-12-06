@@ -16,11 +16,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
+	dbgen "mixwise/backend/internal/db"
 )
 
 type Server struct {
-	db     *pgxpool.Pool
-	secret []byte
+	db      *pgxpool.Pool
+	queries *dbgen.Queries
+	secret  []byte
 }
 
 type User struct {
@@ -257,7 +259,11 @@ func main() {
 		time.Sleep(time.Second)
 	}
 
-	s := &Server{db: db, secret: []byte(env("JWT_SECRET", "development-secret"))}
+	s := &Server{
+		db:      db,
+		queries: dbgen.New(db),
+		secret:  []byte(env("JWT_SECRET", "development-secret")),
+	}
 	s.ensureOwner()
 
 	router := gin.New()
@@ -499,20 +505,18 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) products(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		rows, err := s.db.Query(r.Context(), `SELECT id,name,category,retail_price,wholesale_price,bottle_deposit,reorder_level FROM products WHERE active=true ORDER BY name`)
+		rows, err := s.queries.ListActiveProducts(r.Context())
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		defer rows.Close()
-		items := []map[string]any{}
-		for rows.Next() {
-			var id, reorder int
-			var name, category string
-			var retail, wholesale, deposit float64
-			if err := rows.Scan(&id, &name, &category, &retail, &wholesale, &deposit, &reorder); err == nil {
-				items = append(items, map[string]any{"id": id, "name": name, "category": category, "retail_price": retail, "wholesale_price": wholesale, "bottle_deposit": deposit, "reorder_level": reorder})
-			}
+		items := make([]map[string]any, 0, len(rows))
+		for _, product := range rows {
+			items = append(items, map[string]any{
+				"id": product.ID, "name": product.Name, "category": product.Category,
+				"retail_price": product.RetailPrice, "wholesale_price": product.WholesalePrice,
+				"bottle_deposit": product.BottleDeposit, "reorder_level": product.ReorderLevel,
+			})
 		}
 		writeJSON(w, 200, items)
 		return
@@ -532,7 +536,11 @@ func (s *Server) products(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]string{"error": "invalid request"})
 			return
 		}
-		_, err := s.db.Exec(r.Context(), `INSERT INTO products(name,category,retail_price,wholesale_price,bottle_deposit,reorder_level) VALUES($1,$2,$3,$4,$5,$6)`, p.Name, p.Category, p.RetailPrice, p.WholesalePrice, p.BottleDeposit, p.ReorderLevel)
+		err := s.queries.CreateProduct(r.Context(), dbgen.CreateProductParams{
+			Name: p.Name, Category: p.Category, RetailPrice: p.RetailPrice,
+			WholesalePrice: p.WholesalePrice, BottleDeposit: p.BottleDeposit,
+			ReorderLevel: int64(p.ReorderLevel),
+		})
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
@@ -557,8 +565,10 @@ func (s *Server) products(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]string{"error": "invalid request"})
 			return
 		}
-		_, err := s.db.Exec(r.Context(), `UPDATE products SET retail_price=$1,wholesale_price=$2,bottle_deposit=$3,reorder_level=$4 WHERE id=$5`,
-			p.RetailPrice, p.WholesalePrice, p.BottleDeposit, p.ReorderLevel, p.ID)
+		err := s.queries.UpdateProductPrices(r.Context(), dbgen.UpdateProductPricesParams{
+			RetailPrice: p.RetailPrice, WholesalePrice: p.WholesalePrice,
+			BottleDeposit: p.BottleDeposit, ReorderLevel: int64(p.ReorderLevel), ID: p.ID,
+		})
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
