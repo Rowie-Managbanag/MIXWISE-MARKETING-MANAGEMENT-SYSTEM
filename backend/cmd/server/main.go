@@ -2187,9 +2187,9 @@ func (s *Server) payroll(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer tx.Rollback(r.Context())
-		var wageBalanceText string
-		err = tx.QueryRow(r.Context(), `SELECT wage_balance::text FROM employees WHERE id=$1 FOR UPDATE`, input.EmployeeID).Scan(&wageBalanceText)
-		if err == pgx.ErrNoRows {
+		queries := dbgen.New(tx)
+		wageBalanceText, err := queries.LockEmployeeWageBalance(r.Context(), input.EmployeeID)
+		if errors.Is(err, pgx.ErrNoRows) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "employee not found"})
 			return
 		}
@@ -2208,53 +2208,31 @@ func (s *Server) payroll(w http.ResponseWriter, r *http.Request) {
 			repaid int64
 		}
 		openAdvances := make([]advanceBalance, 0)
-		rows, err := tx.Query(r.Context(), `
-			SELECT id,amount::text,repaid_amount::text
-			FROM advances
-			WHERE employee_id=$1 AND status='disbursed'
-			ORDER BY created_at,id
-			FOR UPDATE
-		`, input.EmployeeID)
+		rows, err := queries.LockOutstandingAdvances(r.Context(), input.EmployeeID)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load outstanding advances"})
 			return
 		}
 		var outstandingCents int64
-		for rows.Next() {
-			var advanceID int64
-			var amountText, repaidText string
-			if err = rows.Scan(&advanceID, &amountText, &repaidText); err != nil {
-				rows.Close()
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read outstanding advances"})
-				return
-			}
-			amountCents, amountErr := parseCents(amountText)
-			repaidCents, repaidErr := parseCents(repaidText)
+		for _, row := range rows {
+			amountCents, amountErr := parseCents(row.Amount)
+			repaidCents, repaidErr := parseCents(row.RepaidAmount)
 			if amountErr != nil || repaidErr != nil || repaidCents > amountCents {
-				rows.Close()
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "outstanding advance amount is invalid"})
 				return
 			}
-			openAdvances = append(openAdvances, advanceBalance{id: advanceID, amount: amountCents, repaid: repaidCents})
+			openAdvances = append(openAdvances, advanceBalance{id: row.ID, amount: amountCents, repaid: repaidCents})
 			outstandingCents += amountCents - repaidCents
 		}
-		if err = rows.Err(); err != nil {
-			rows.Close()
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read outstanding advances"})
-			return
-		}
-		rows.Close()
 		deductionCents, netCents, remainingCents, err := calculatePayrollCents(grossCents, wageBalanceCents, outstandingCents)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "gross payout exceeds the employee's available wage balance"})
 			return
 		}
-		var id int64
-		err = tx.QueryRow(r.Context(), `
-			INSERT INTO payroll_payouts(employee_id,gross_amount,advance_deduction,net_amount,remaining_balance,approved_by)
-			VALUES($1,$2::numeric/100,$3::numeric/100,$4::numeric/100,$5::numeric/100,$6)
-			RETURNING id
-		`, input.EmployeeID, grossCents, deductionCents, netCents, remainingCents, claims.UserID).Scan(&id)
+		id, err := queries.CreatePayrollPayout(r.Context(), dbgen.CreatePayrollPayoutParams{
+			EmployeeID: input.EmployeeID, GrossCents: grossCents, DeductionCents: deductionCents,
+			NetCents: netCents, RemainingCents: remainingCents, ActorID: claims.UserID,
+		})
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not create payroll payout"})
 			return
@@ -2275,10 +2253,9 @@ func (s *Server) payroll(w http.ResponseWriter, r *http.Request) {
 				repaid = advance.amount
 				status = "deducted"
 			}
-			if _, err = tx.Exec(r.Context(), `
-				UPDATE advances SET repaid_amount=$1::numeric/100,status=$2
-				WHERE id=$3 AND status='disbursed'
-			`, repaid, status, advance.id); err != nil {
+			if err = queries.UpdateAdvanceRepayment(r.Context(), dbgen.UpdateAdvanceRepaymentParams{
+				RepaidCents: repaid, Status: status, ID: advance.id,
+			}); err != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update advance repayment"})
 				return
 			}
@@ -2288,14 +2265,16 @@ func (s *Server) payroll(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "advance repayment allocation did not balance"})
 			return
 		}
-		if _, err = tx.Exec(r.Context(), `UPDATE employees SET wage_balance=$1::numeric/100 WHERE id=$2`, remainingCents, input.EmployeeID); err != nil {
+		if err = queries.SetEmployeeWageBalance(r.Context(), dbgen.SetEmployeeWageBalanceParams{
+			RemainingCents: remainingCents, EmployeeID: input.EmployeeID,
+		}); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update employee wage balance"})
 			return
 		}
-		if _, err = tx.Exec(r.Context(), `
-			INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details)
-			VALUES($1,'paid','payroll_payout',$2,'salary payout disbursed')
-		`, claims.UserID, id); err != nil {
+		if err = queries.CreateAuditLog(r.Context(), dbgen.CreateAuditLogParams{
+			ActorID: claims.UserID, Action: "paid", EntityType: "payroll_payout",
+			EntityID: id, Details: "salary payout disbursed",
+		}); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record payroll audit"})
 			return
 		}

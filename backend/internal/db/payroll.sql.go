@@ -50,6 +50,44 @@ func (q *Queries) CreateAdvanceRequest(ctx context.Context, arg CreateAdvanceReq
 	return id, err
 }
 
+const createPayrollPayout = `-- name: CreatePayrollPayout :one
+INSERT INTO payroll_payouts (
+    employee_id, gross_amount, advance_deduction, net_amount, remaining_balance, approved_by
+)
+VALUES (
+    $1::bigint,
+    $2::bigint::numeric / 100,
+    $3::bigint::numeric / 100,
+    $4::bigint::numeric / 100,
+    $5::bigint::numeric / 100,
+    $6::bigint
+)
+RETURNING id
+`
+
+type CreatePayrollPayoutParams struct {
+	EmployeeID     int64 `json:"employee_id"`
+	GrossCents     int64 `json:"gross_cents"`
+	DeductionCents int64 `json:"deduction_cents"`
+	NetCents       int64 `json:"net_cents"`
+	RemainingCents int64 `json:"remaining_cents"`
+	ActorID        int64 `json:"actor_id"`
+}
+
+func (q *Queries) CreatePayrollPayout(ctx context.Context, arg CreatePayrollPayoutParams) (int64, error) {
+	row := q.db.QueryRow(ctx, createPayrollPayout,
+		arg.EmployeeID,
+		arg.GrossCents,
+		arg.DeductionCents,
+		arg.NetCents,
+		arg.RemainingCents,
+		arg.ActorID,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const deductAdvanceFromWageBalance = `-- name: DeductAdvanceFromWageBalance :exec
 UPDATE employees
 SET wage_balance = wage_balance - $1::bigint::numeric / 100
@@ -255,6 +293,41 @@ func (q *Queries) LockEmployeeWageBalance(ctx context.Context, employeeID int64)
 	return wage_balance, err
 }
 
+const lockOutstandingAdvances = `-- name: LockOutstandingAdvances :many
+SELECT id, amount::text AS amount, repaid_amount::text AS repaid_amount
+FROM advances
+WHERE employee_id = $1::bigint
+  AND status = 'disbursed'
+ORDER BY created_at, id
+FOR UPDATE
+`
+
+type LockOutstandingAdvancesRow struct {
+	ID           int64  `json:"id"`
+	Amount       string `json:"amount"`
+	RepaidAmount string `json:"repaid_amount"`
+}
+
+func (q *Queries) LockOutstandingAdvances(ctx context.Context, employeeID int64) ([]LockOutstandingAdvancesRow, error) {
+	rows, err := q.db.Query(ctx, lockOutstandingAdvances, employeeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockOutstandingAdvancesRow
+	for rows.Next() {
+		var i LockOutstandingAdvancesRow
+		if err := rows.Scan(&i.ID, &i.Amount, &i.RepaidAmount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markAdvanceDisbursed = `-- name: MarkAdvanceDisbursed :exec
 UPDATE advances
 SET status = 'disbursed', disbursed_by = $1::bigint, disbursed_at = NOW()
@@ -291,5 +364,40 @@ type RejectAdvanceParams struct {
 
 func (q *Queries) RejectAdvance(ctx context.Context, arg RejectAdvanceParams) error {
 	_, err := q.db.Exec(ctx, rejectAdvance, arg.ActorID, arg.Reason, arg.ID)
+	return err
+}
+
+const setEmployeeWageBalance = `-- name: SetEmployeeWageBalance :exec
+UPDATE employees
+SET wage_balance = $1::bigint::numeric / 100
+WHERE id = $2::bigint
+`
+
+type SetEmployeeWageBalanceParams struct {
+	RemainingCents int64 `json:"remaining_cents"`
+	EmployeeID     int64 `json:"employee_id"`
+}
+
+func (q *Queries) SetEmployeeWageBalance(ctx context.Context, arg SetEmployeeWageBalanceParams) error {
+	_, err := q.db.Exec(ctx, setEmployeeWageBalance, arg.RemainingCents, arg.EmployeeID)
+	return err
+}
+
+const updateAdvanceRepayment = `-- name: UpdateAdvanceRepayment :exec
+UPDATE advances
+SET repaid_amount = $1::bigint::numeric / 100,
+    status = $2::text
+WHERE id = $3::bigint
+  AND status = 'disbursed'
+`
+
+type UpdateAdvanceRepaymentParams struct {
+	RepaidCents int64  `json:"repaid_cents"`
+	Status      string `json:"status"`
+	ID          int64  `json:"id"`
+}
+
+func (q *Queries) UpdateAdvanceRepayment(ctx context.Context, arg UpdateAdvanceRepaymentParams) error {
+	_, err := q.db.Exec(ctx, updateAdvanceRepayment, arg.RepaidCents, arg.Status, arg.ID)
 	return err
 }

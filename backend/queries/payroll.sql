@@ -92,3 +92,37 @@ UPDATE advances
 SET status = 'disbursed', disbursed_by = sqlc.arg(actor_id)::bigint, disbursed_at = NOW()
 WHERE id = sqlc.arg(id)::bigint
   AND status = 'approved';
+
+-- name: LockOutstandingAdvances :many
+SELECT id, amount::text AS amount, repaid_amount::text AS repaid_amount
+FROM advances
+WHERE employee_id = sqlc.arg(employee_id)::bigint
+  AND status = 'disbursed'
+ORDER BY created_at, id
+FOR UPDATE;
+
+-- name: CreatePayrollPayout :one
+INSERT INTO payroll_payouts (
+    employee_id, gross_amount, advance_deduction, net_amount, remaining_balance, approved_by
+)
+VALUES (
+    sqlc.arg(employee_id)::bigint,
+    sqlc.arg(gross_cents)::bigint::numeric / 100,
+    sqlc.arg(deduction_cents)::bigint::numeric / 100,
+    sqlc.arg(net_cents)::bigint::numeric / 100,
+    sqlc.arg(remaining_cents)::bigint::numeric / 100,
+    sqlc.arg(actor_id)::bigint
+)
+RETURNING id;
+
+-- name: UpdateAdvanceRepayment :exec
+UPDATE advances
+SET repaid_amount = sqlc.arg(repaid_cents)::bigint::numeric / 100,
+    status = sqlc.arg(status)::text
+WHERE id = sqlc.arg(id)::bigint
+  AND status = 'disbursed';
+
+-- name: SetEmployeeWageBalance :exec
+UPDATE employees
+SET wage_balance = sqlc.arg(remaining_cents)::bigint::numeric / 100
+WHERE id = sqlc.arg(employee_id)::bigint;

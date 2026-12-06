@@ -22,6 +22,7 @@ type Querier interface {
 	CreateDamagedStock(ctx context.Context, arg CreateDamagedStockParams) (int64, error)
 	CreateDelivery(ctx context.Context, arg CreateDeliveryParams) (int64, error)
 	CreateEmployee(ctx context.Context, arg CreateEmployeeParams) error
+	CreatePayrollPayout(ctx context.Context, arg CreatePayrollPayoutParams) (int64, error)
 	CreatePettyExpense(ctx context.Context, arg CreatePettyExpenseParams) error
 	CreateProduct(ctx context.Context, arg CreateProductParams) error
 	CreatePurchaseDamageRecord(ctx context.Context, arg CreatePurchaseDamageRecordParams) error
@@ -75,6 +76,7 @@ type Querier interface {
 	LockAdvanceAmountStatus(ctx context.Context, id int64) (LockAdvanceAmountStatusRow, error)
 	LockAdvanceStatus(ctx context.Context, id int64) (string, error)
 	LockEmployeeWageBalance(ctx context.Context, employeeID int64) (string, error)
+	LockOutstandingAdvances(ctx context.Context, employeeID int64) ([]LockOutstandingAdvancesRow, error)
 	LockSaleReceipt(ctx context.Context, saleID int64) (LockSaleReceiptRow, error)
 	MarkAdvanceDisbursed(ctx context.Context, arg MarkAdvanceDisbursedParams) error
 	MarkStockTransferReceived(ctx context.Context, arg MarkStockTransferReceivedParams) error
@@ -83,6 +85,8 @@ type Querier interface {
 	RejectAdvance(ctx context.Context, arg RejectAdvanceParams) error
 	RejectStockTransfer(ctx context.Context, arg RejectStockTransferParams) error
 	ReleaseWarehouseInventory(ctx context.Context, arg ReleaseWarehouseInventoryParams) (int32, error)
+	SetEmployeeWageBalance(ctx context.Context, arg SetEmployeeWageBalanceParams) error
+	UpdateAdvanceRepayment(ctx context.Context, arg UpdateAdvanceRepaymentParams) error
 	UpdateInventoryForSale(ctx context.Context, arg UpdateInventoryForSaleParams) error
 	UpdateProductPrices(ctx context.Context, arg UpdateProductPricesParams) error
 	UpdateUserActive(ctx context.Context, arg UpdateUserActiveParams) error
