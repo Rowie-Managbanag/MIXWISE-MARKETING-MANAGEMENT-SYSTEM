@@ -128,6 +128,20 @@ FROM petty_expenses
 WHERE location = sqlc.arg(location)
   AND created_at::date = CURRENT_DATE;
 
+-- name: GetTodayExpectedCash :one
+SELECT (
+    COALESCE((SELECT SUM(total) FROM sales
+        WHERE location = sqlc.arg(location)::text AND created_at::date = CURRENT_DATE), 0)
+    - COALESCE((SELECT SUM(amount) FROM petty_expenses
+        WHERE location = sqlc.arg(location)::text AND created_at::date = CURRENT_DATE), 0)
+    - COALESCE((SELECT SUM(refund_amount) FROM bottle_returns
+        WHERE location = sqlc.arg(location)::text AND created_at::date = CURRENT_DATE), 0)
+    - COALESCE((SELECT SUM(amount) FROM advances
+        WHERE disbursement_location = sqlc.arg(location)::text AND disbursed_at::date = CURRENT_DATE), 0)
+    - COALESCE((SELECT SUM(net_amount) FROM payroll_payouts
+        WHERE location = sqlc.arg(location)::text AND paid_at::date = CURRENT_DATE), 0)
+)::double precision AS expected_cash;
+
 -- name: CreateShiftRecord :one
 INSERT INTO shift_records (
     location,
@@ -137,6 +151,7 @@ INSERT INTO shift_records (
     status,
     cash_discrepancy,
     inventory_discrepancy,
+    cash_counts,
     closed_at
 )
 VALUES (
@@ -147,6 +162,7 @@ VALUES (
     sqlc.arg(status),
     sqlc.arg(cash_discrepancy)::double precision::numeric,
     sqlc.arg(inventory_discrepancy)::double precision::numeric,
+    sqlc.arg(cash_counts)::jsonb,
     NOW()
 )
 RETURNING id;

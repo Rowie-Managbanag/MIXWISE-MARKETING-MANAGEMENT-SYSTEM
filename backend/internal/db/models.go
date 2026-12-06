@@ -9,21 +9,22 @@ import (
 )
 
 type Advance struct {
-	ID              int64              `json:"id"`
-	EmployeeID      int64              `json:"employee_id"`
-	Amount          pgtype.Numeric     `json:"amount"`
-	Status          string             `json:"status"`
-	ApprovedBy      pgtype.Int8        `json:"approved_by"`
-	CreatedAt       pgtype.Timestamptz `json:"created_at"`
-	RequestedBy     pgtype.Int8        `json:"requested_by"`
-	RequestedAt     pgtype.Timestamptz `json:"requested_at"`
-	ApprovedAt      pgtype.Timestamptz `json:"approved_at"`
-	RejectedBy      pgtype.Int8        `json:"rejected_by"`
-	RejectedAt      pgtype.Timestamptz `json:"rejected_at"`
-	RejectionReason string             `json:"rejection_reason"`
-	DisbursedBy     pgtype.Int8        `json:"disbursed_by"`
-	DisbursedAt     pgtype.Timestamptz `json:"disbursed_at"`
-	RepaidAmount    pgtype.Numeric     `json:"repaid_amount"`
+	ID                   int64              `json:"id"`
+	EmployeeID           int64              `json:"employee_id"`
+	Amount               pgtype.Numeric     `json:"amount"`
+	Status               string             `json:"status"`
+	ApprovedBy           pgtype.Int8        `json:"approved_by"`
+	CreatedAt            pgtype.Timestamptz `json:"created_at"`
+	RequestedBy          pgtype.Int8        `json:"requested_by"`
+	RequestedAt          pgtype.Timestamptz `json:"requested_at"`
+	ApprovedAt           pgtype.Timestamptz `json:"approved_at"`
+	RejectedBy           pgtype.Int8        `json:"rejected_by"`
+	RejectedAt           pgtype.Timestamptz `json:"rejected_at"`
+	RejectionReason      string             `json:"rejection_reason"`
+	DisbursedBy          pgtype.Int8        `json:"disbursed_by"`
+	DisbursedAt          pgtype.Timestamptz `json:"disbursed_at"`
+	RepaidAmount         pgtype.Numeric     `json:"repaid_amount"`
+	DisbursementLocation pgtype.Text        `json:"disbursement_location"`
 }
 
 type Attendance struct {
@@ -116,6 +117,7 @@ type PayrollPayout struct {
 	RemainingBalance pgtype.Numeric     `json:"remaining_balance"`
 	ApprovedBy       pgtype.Int8        `json:"approved_by"`
 	PaidAt           pgtype.Timestamptz `json:"paid_at"`
+	Location         pgtype.Text        `json:"location"`
 }
 
 type PettyExpense struct {
@@ -196,6 +198,7 @@ type ShiftRecord struct {
 	InventoryDiscrepancy pgtype.Numeric     `json:"inventory_discrepancy"`
 	OpenedAt             pgtype.Timestamptz `json:"opened_at"`
 	ClosedAt             pgtype.Timestamptz `json:"closed_at"`
+	CashCounts           []byte             `json:"cash_counts"`
 }
 
 type StockTransaction struct {

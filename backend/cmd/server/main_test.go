@@ -234,6 +234,39 @@ func TestFormatCents(t *testing.T) {
 	}
 }
 
+func TestCalculateCashCountCents(t *testing.T) {
+	tests := []struct {
+		name   string
+		counts map[string]int64
+		want   int64
+		valid  bool
+	}{
+		{
+			name:   "notes and coins",
+			counts: map[string]int64{"1000": 2, "500": 1, "0.25": 3},
+			want:   250075,
+			valid:  true,
+		},
+		{name: "empty drawer", counts: map[string]int64{}, want: 0, valid: true},
+		{name: "unknown denomination", counts: map[string]int64{"2": 1}, valid: false},
+		{name: "negative count", counts: map[string]int64{"100": -1}, valid: false},
+		{name: "exceeds stored cash range", counts: map[string]int64{"1000": 10000000}, valid: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := calculateCashCountCents(test.counts)
+			if test.valid {
+				if err != nil || got != test.want {
+					t.Fatalf("calculateCashCountCents() = %d, %v; want %d, nil", got, err, test.want)
+				}
+			} else if err == nil {
+				t.Fatal("calculateCashCountCents() unexpectedly succeeded")
+			}
+		})
+	}
+}
+
 func TestCalculatePayrollCents(t *testing.T) {
 	tests := []struct {
 		name                string

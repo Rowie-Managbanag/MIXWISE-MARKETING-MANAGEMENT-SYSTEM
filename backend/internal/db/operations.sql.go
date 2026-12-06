@@ -178,6 +178,7 @@ SELECT
     status,
     cash_discrepancy::double precision AS cash_discrepancy,
     inventory_discrepancy::double precision AS inventory_discrepancy,
+    cash_counts::text AS cash_counts,
     opened_at,
     closed_at
 FROM shift_records
@@ -193,6 +194,7 @@ type ListRecentShiftsRow struct {
 	Status               string             `json:"status"`
 	CashDiscrepancy      float64            `json:"cash_discrepancy"`
 	InventoryDiscrepancy float64            `json:"inventory_discrepancy"`
+	CashCounts           string             `json:"cash_counts"`
 	OpenedAt             pgtype.Timestamptz `json:"opened_at"`
 	ClosedAt             pgtype.Timestamptz `json:"closed_at"`
 }
@@ -214,6 +216,7 @@ func (q *Queries) ListRecentShifts(ctx context.Context) ([]ListRecentShiftsRow, 
 			&i.Status,
 			&i.CashDiscrepancy,
 			&i.InventoryDiscrepancy,
+			&i.CashCounts,
 			&i.OpenedAt,
 			&i.ClosedAt,
 		); err != nil {

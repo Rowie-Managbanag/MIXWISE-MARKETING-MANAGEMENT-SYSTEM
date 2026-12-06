@@ -52,7 +52,7 @@ func (q *Queries) CreateAdvanceRequest(ctx context.Context, arg CreateAdvanceReq
 
 const createPayrollPayout = `-- name: CreatePayrollPayout :one
 INSERT INTO payroll_payouts (
-    employee_id, gross_amount, advance_deduction, net_amount, remaining_balance, approved_by
+    employee_id, gross_amount, advance_deduction, net_amount, remaining_balance, approved_by, location
 )
 VALUES (
     $1::bigint,
@@ -60,18 +60,20 @@ VALUES (
     $3::bigint::numeric / 100,
     $4::bigint::numeric / 100,
     $5::bigint::numeric / 100,
-    $6::bigint
+    $6::bigint,
+    $7::text
 )
 RETURNING id
 `
 
 type CreatePayrollPayoutParams struct {
-	EmployeeID     int64 `json:"employee_id"`
-	GrossCents     int64 `json:"gross_cents"`
-	DeductionCents int64 `json:"deduction_cents"`
-	NetCents       int64 `json:"net_cents"`
-	RemainingCents int64 `json:"remaining_cents"`
-	ActorID        int64 `json:"actor_id"`
+	EmployeeID     int64  `json:"employee_id"`
+	GrossCents     int64  `json:"gross_cents"`
+	DeductionCents int64  `json:"deduction_cents"`
+	NetCents       int64  `json:"net_cents"`
+	RemainingCents int64  `json:"remaining_cents"`
+	ActorID        int64  `json:"actor_id"`
+	Location       string `json:"location"`
 }
 
 func (q *Queries) CreatePayrollPayout(ctx context.Context, arg CreatePayrollPayoutParams) (int64, error) {
@@ -82,6 +84,7 @@ func (q *Queries) CreatePayrollPayout(ctx context.Context, arg CreatePayrollPayo
 		arg.NetCents,
 		arg.RemainingCents,
 		arg.ActorID,
+		arg.Location,
 	)
 	var id int64
 	err := row.Scan(&id)
@@ -128,6 +131,7 @@ SELECT
     COALESCE(approver.name, '') AS approved_by,
     COALESCE(disburser.name, '') AS disbursed_by,
     COALESCE(rejecter.name, '') AS rejected_by,
+    COALESCE(a.disbursement_location, '') AS disbursement_location,
     COALESCE(a.requested_at, a.created_at) AS requested_at,
     a.approved_at,
     a.disbursed_at,
@@ -143,20 +147,21 @@ ORDER BY a.created_at DESC, a.id DESC
 `
 
 type ListCashAdvancesRow struct {
-	ID              int64              `json:"id"`
-	Employee        string             `json:"employee"`
-	Amount          string             `json:"amount"`
-	Status          string             `json:"status"`
-	RepaidAmount    string             `json:"repaid_amount"`
-	RequestedBy     string             `json:"requested_by"`
-	ApprovedBy      string             `json:"approved_by"`
-	DisbursedBy     string             `json:"disbursed_by"`
-	RejectedBy      string             `json:"rejected_by"`
-	RequestedAt     pgtype.Timestamptz `json:"requested_at"`
-	ApprovedAt      pgtype.Timestamptz `json:"approved_at"`
-	DisbursedAt     pgtype.Timestamptz `json:"disbursed_at"`
-	RejectedAt      pgtype.Timestamptz `json:"rejected_at"`
-	RejectionReason string             `json:"rejection_reason"`
+	ID                   int64              `json:"id"`
+	Employee             string             `json:"employee"`
+	Amount               string             `json:"amount"`
+	Status               string             `json:"status"`
+	RepaidAmount         string             `json:"repaid_amount"`
+	RequestedBy          string             `json:"requested_by"`
+	ApprovedBy           string             `json:"approved_by"`
+	DisbursedBy          string             `json:"disbursed_by"`
+	RejectedBy           string             `json:"rejected_by"`
+	DisbursementLocation string             `json:"disbursement_location"`
+	RequestedAt          pgtype.Timestamptz `json:"requested_at"`
+	ApprovedAt           pgtype.Timestamptz `json:"approved_at"`
+	DisbursedAt          pgtype.Timestamptz `json:"disbursed_at"`
+	RejectedAt           pgtype.Timestamptz `json:"rejected_at"`
+	RejectionReason      string             `json:"rejection_reason"`
 }
 
 func (q *Queries) ListCashAdvances(ctx context.Context) ([]ListCashAdvancesRow, error) {
@@ -178,6 +183,7 @@ func (q *Queries) ListCashAdvances(ctx context.Context) ([]ListCashAdvancesRow, 
 			&i.ApprovedBy,
 			&i.DisbursedBy,
 			&i.RejectedBy,
+			&i.DisbursementLocation,
 			&i.RequestedAt,
 			&i.ApprovedAt,
 			&i.DisbursedAt,
@@ -202,6 +208,7 @@ SELECT
     pp.advance_deduction::text AS advance_deduction,
     pp.net_amount::text AS net_amount,
     pp.remaining_balance::text AS remaining_balance,
+    COALESCE(pp.location, '') AS location,
     pp.paid_at
 FROM payroll_payouts pp
 JOIN employees e ON e.id = pp.employee_id
@@ -215,6 +222,7 @@ type ListPayrollPayoutsRow struct {
 	AdvanceDeduction string             `json:"advance_deduction"`
 	NetAmount        string             `json:"net_amount"`
 	RemainingBalance string             `json:"remaining_balance"`
+	Location         string             `json:"location"`
 	PaidAt           pgtype.Timestamptz `json:"paid_at"`
 }
 
@@ -234,6 +242,7 @@ func (q *Queries) ListPayrollPayouts(ctx context.Context) ([]ListPayrollPayoutsR
 			&i.AdvanceDeduction,
 			&i.NetAmount,
 			&i.RemainingBalance,
+			&i.Location,
 			&i.PaidAt,
 		); err != nil {
 			return nil, err
@@ -330,18 +339,22 @@ func (q *Queries) LockOutstandingAdvances(ctx context.Context, employeeID int64)
 
 const markAdvanceDisbursed = `-- name: MarkAdvanceDisbursed :exec
 UPDATE advances
-SET status = 'disbursed', disbursed_by = $1::bigint, disbursed_at = NOW()
-WHERE id = $2::bigint
+SET status = 'disbursed',
+    disbursed_by = $1::bigint,
+    disbursed_at = NOW(),
+    disbursement_location = $2::text
+WHERE id = $3::bigint
   AND status = 'approved'
 `
 
 type MarkAdvanceDisbursedParams struct {
-	ActorID int64 `json:"actor_id"`
-	ID      int64 `json:"id"`
+	ActorID  int64  `json:"actor_id"`
+	Location string `json:"location"`
+	ID       int64  `json:"id"`
 }
 
 func (q *Queries) MarkAdvanceDisbursed(ctx context.Context, arg MarkAdvanceDisbursedParams) error {
-	_, err := q.db.Exec(ctx, markAdvanceDisbursed, arg.ActorID, arg.ID)
+	_, err := q.db.Exec(ctx, markAdvanceDisbursed, arg.ActorID, arg.Location, arg.ID)
 	return err
 }
 

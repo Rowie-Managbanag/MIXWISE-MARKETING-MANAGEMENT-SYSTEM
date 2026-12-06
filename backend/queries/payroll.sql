@@ -9,6 +9,7 @@ SELECT
     COALESCE(approver.name, '') AS approved_by,
     COALESCE(disburser.name, '') AS disbursed_by,
     COALESCE(rejecter.name, '') AS rejected_by,
+    COALESCE(a.disbursement_location, '') AS disbursement_location,
     COALESCE(a.requested_at, a.created_at) AS requested_at,
     a.approved_at,
     a.disbursed_at,
@@ -30,6 +31,7 @@ SELECT
     pp.advance_deduction::text AS advance_deduction,
     pp.net_amount::text AS net_amount,
     pp.remaining_balance::text AS remaining_balance,
+    COALESCE(pp.location, '') AS location,
     pp.paid_at
 FROM payroll_payouts pp
 JOIN employees e ON e.id = pp.employee_id
@@ -89,7 +91,10 @@ WHERE id = sqlc.arg(employee_id)::bigint;
 
 -- name: MarkAdvanceDisbursed :exec
 UPDATE advances
-SET status = 'disbursed', disbursed_by = sqlc.arg(actor_id)::bigint, disbursed_at = NOW()
+SET status = 'disbursed',
+    disbursed_by = sqlc.arg(actor_id)::bigint,
+    disbursed_at = NOW(),
+    disbursement_location = sqlc.arg(location)::text
 WHERE id = sqlc.arg(id)::bigint
   AND status = 'approved';
 
@@ -103,7 +108,7 @@ FOR UPDATE;
 
 -- name: CreatePayrollPayout :one
 INSERT INTO payroll_payouts (
-    employee_id, gross_amount, advance_deduction, net_amount, remaining_balance, approved_by
+    employee_id, gross_amount, advance_deduction, net_amount, remaining_balance, approved_by, location
 )
 VALUES (
     sqlc.arg(employee_id)::bigint,
@@ -111,7 +116,8 @@ VALUES (
     sqlc.arg(deduction_cents)::bigint::numeric / 100,
     sqlc.arg(net_cents)::bigint::numeric / 100,
     sqlc.arg(remaining_cents)::bigint::numeric / 100,
-    sqlc.arg(actor_id)::bigint
+    sqlc.arg(actor_id)::bigint,
+    sqlc.arg(location)::text
 )
 RETURNING id;
 

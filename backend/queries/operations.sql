@@ -46,6 +46,7 @@ SELECT
     status,
     cash_discrepancy::double precision AS cash_discrepancy,
     inventory_discrepancy::double precision AS inventory_discrepancy,
+    cash_counts::text AS cash_counts,
     opened_at,
     closed_at
 FROM shift_records

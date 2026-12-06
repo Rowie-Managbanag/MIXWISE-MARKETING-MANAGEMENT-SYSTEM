@@ -31,10 +31,12 @@ Docker Compose applies files in `backend/migrations` only when it initializes a 
 Get-Content .\backend\migrations\003_stock_transfers.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
 Get-Content .\backend\migrations\004_cash_advance_approval.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
 Get-Content .\backend\migrations\005_bottle_return_receipt.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
+Get-Content .\backend\migrations\006_shift_cash_reconciliation.sql | docker compose exec -T postgres psql -U mixwise -d mixwise
 ```
 
 Replace the database user and name if they differ from the defaults in `.env`.
 Migration `004_cash_advance_approval.sql` preserves legacy advance records and rebuilds each wage balance from recorded attendance, advances, and net salary payouts.
+Migration `006_shift_cash_reconciliation.sql` records the location of advance/payroll cash disbursements and denomination counts for shift close; legacy advance and payroll disbursements remain location-unknown and are not attributed to either drawer.
 
 Cash advances move through `pending`, `approved`, `disbursed`, and `deducted` (or `rejected`) states. Only owners approve or reject requests; an authorized cashier records disbursement. Disbursement reduces the employee's wage balance, and payroll repays disbursed advances oldest first while carrying any remaining wage or advance balance forward.
 

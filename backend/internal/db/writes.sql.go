@@ -397,6 +397,7 @@ INSERT INTO shift_records (
     status,
     cash_discrepancy,
     inventory_discrepancy,
+    cash_counts,
     closed_at
 )
 VALUES (
@@ -407,6 +408,7 @@ VALUES (
     $5,
     $6::double precision::numeric,
     $7::double precision::numeric,
+    $8::jsonb,
     NOW()
 )
 RETURNING id
@@ -420,6 +422,7 @@ type CreateShiftRecordParams struct {
 	Status               string  `json:"status"`
 	CashDiscrepancy      float64 `json:"cash_discrepancy"`
 	InventoryDiscrepancy float64 `json:"inventory_discrepancy"`
+	CashCounts           []byte  `json:"cash_counts"`
 }
 
 func (q *Queries) CreateShiftRecord(ctx context.Context, arg CreateShiftRecordParams) (int64, error) {
@@ -431,6 +434,7 @@ func (q *Queries) CreateShiftRecord(ctx context.Context, arg CreateShiftRecordPa
 		arg.Status,
 		arg.CashDiscrepancy,
 		arg.InventoryDiscrepancy,
+		arg.CashCounts,
 	)
 	var id int64
 	err := row.Scan(&id)
@@ -538,6 +542,28 @@ ON CONFLICT (username) DO UPDATE SET password_hash = EXCLUDED.password_hash
 func (q *Queries) EnsureOwner(ctx context.Context, passwordHash string) error {
 	_, err := q.db.Exec(ctx, ensureOwner, passwordHash)
 	return err
+}
+
+const getTodayExpectedCash = `-- name: GetTodayExpectedCash :one
+SELECT (
+    COALESCE((SELECT SUM(total) FROM sales
+        WHERE location = $1::text AND created_at::date = CURRENT_DATE), 0)
+    - COALESCE((SELECT SUM(amount) FROM petty_expenses
+        WHERE location = $1::text AND created_at::date = CURRENT_DATE), 0)
+    - COALESCE((SELECT SUM(refund_amount) FROM bottle_returns
+        WHERE location = $1::text AND created_at::date = CURRENT_DATE), 0)
+    - COALESCE((SELECT SUM(amount) FROM advances
+        WHERE disbursement_location = $1::text AND disbursed_at::date = CURRENT_DATE), 0)
+    - COALESCE((SELECT SUM(net_amount) FROM payroll_payouts
+        WHERE location = $1::text AND paid_at::date = CURRENT_DATE), 0)
+)::double precision AS expected_cash
+`
+
+func (q *Queries) GetTodayExpectedCash(ctx context.Context, location string) (float64, error) {
+	row := q.db.QueryRow(ctx, getTodayExpectedCash, location)
+	var expected_cash float64
+	err := row.Scan(&expected_cash)
+	return expected_cash, err
 }
 
 const getTodayLocationExpenses = `-- name: GetTodayLocationExpenses :one

@@ -92,6 +92,7 @@ type Advance = {
   requested_by: string;
   approved_by: string;
   disbursed_by: string;
+  disbursement_location: string;
   id: number;
 };
 
@@ -100,6 +101,7 @@ type PayrollPayout = {
   gross_amount: number;
   advance_deduction: number;
   net_amount: number;
+  location: string;
 };
 
 type OperationTab =
@@ -118,6 +120,22 @@ type OperationRecord = {
 
 type OperationForm = Record<string, string | boolean>;
 type SelectOption = { value: string | number; label: string };
+
+const CASH_DENOMINATIONS = [
+  { key: "1000", label: "₱1,000" },
+  { key: "500", label: "₱500" },
+  { key: "200", label: "₱200" },
+  { key: "100", label: "₱100" },
+  { key: "50", label: "₱50" },
+  { key: "20", label: "₱20" },
+  { key: "10", label: "₱10" },
+  { key: "5", label: "₱5" },
+  { key: "1", label: "₱1" },
+  { key: "0.25", label: "₱0.25" },
+  { key: "0.10", label: "₱0.10" },
+  { key: "0.05", label: "₱0.05" },
+  { key: "0.01", label: "₱0.01" },
+];
 
 type Report = {
   sales_total: number;
@@ -436,10 +454,11 @@ function Payroll({ user }: { user: User }) {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [advances, setAdvances] = useState<Advance[]>([]);
   const [payouts, setPayouts] = useState<PayrollPayout[]>([]);
+  const [disbursementLocation, setDisbursementLocation] = useState(user.role === "warehouse_cashier" ? "warehouse" : "store");
   const [employeeForm, setEmployeeForm] = useState({ name: "", role: "laborer", daily_rate: "" });
   const [attendanceForm, setAttendanceForm] = useState({ employee_id: "", out: false, half_day: false });
   const [advanceForm, setAdvanceForm] = useState({ employee_id: "", amount: "" });
-  const [payoutForm, setPayoutForm] = useState({ employee_id: "", gross_amount: "" });
+  const [payoutForm, setPayoutForm] = useState({ employee_id: "", gross_amount: "", location: "store" });
   const [message, setMessage] = useState("");
   const load = () => {
     api<Employee[]>("/api/employees").then(setEmployees).catch(() => setEmployees([]));
@@ -462,7 +481,7 @@ function Payroll({ user }: { user: User }) {
       actions.push(<button key="reject" type="button" onClick={() => submit(`/api/advances/${advance.id}/reject`, { reason: "" }, "Cash advance rejected.")}>Reject</button>);
     }
     if (advance.status === "approved" && canDisburseAdvances) {
-      actions.push(<button key="disburse" type="button" onClick={() => submit(`/api/advances/${advance.id}/disburse`, {}, "Cash advance disbursed.")}>Disburse</button>);
+      actions.push(<button key="disburse" type="button" onClick={() => submit(`/api/advances/${advance.id}/disburse`, { location: disbursementLocation }, "Cash advance disbursed.")}>Disburse</button>);
     }
     const status = advance.status === "rejected" && advance.rejection_reason
       ? `${advance.status}: ${advance.rejection_reason}`
@@ -474,7 +493,7 @@ function Payroll({ user }: { user: User }) {
       status,
       advance.requested_by || "—",
       advance.approved_by || "—",
-      advance.disbursed_by || "—",
+      advance.disbursed_by ? `${advance.disbursed_by} (${advance.disbursement_location})` : "—",
       actions.length ? <div className="table-actions">{actions}</div> : "—",
     ];
   });
@@ -503,14 +522,18 @@ function Payroll({ user }: { user: User }) {
           <button type="submit">Submit request</button>
         </form></article>
       </div>
-      <article className="panel transfer-history"><h2>Cash advance history</h2><DataTable headers={["Employee","Amount","Outstanding","Status","Requested by","Approved by","Disbursed by","Actions"]} rows={advanceRows} /></article>
+      <article className="panel transfer-history"><h2>Cash advance history</h2>
+        {user.role === "owner" && <label>Cash drawer for advance disbursement<select value={disbursementLocation} onChange={(e) => setDisbursementLocation(e.target.value)}><option value="warehouse">Warehouse</option><option value="store">Store</option></select></label>}
+        <DataTable headers={["Employee","Amount","Outstanding","Status","Requested by","Approved by","Disbursed by / location","Actions"]} rows={advanceRows} />
+      </article>
       <div className={`two-column ${user.role === "owner" ? "" : "single-column"}`} style={{ marginTop: "16px" }}>
-        {user.role === "owner" && <article className="panel"><h2>Disburse salary</h2><form className="grid-form" onSubmit={(e) => { e.preventDefault(); submit("/api/payroll", { employee_id: Number(payoutForm.employee_id), gross_amount: Number(payoutForm.gross_amount) }, "Salary payout disbursed."); }}>
+        {user.role === "owner" && <article className="panel"><h2>Disburse salary</h2><form className="grid-form" onSubmit={(e) => { e.preventDefault(); submit("/api/payroll", { employee_id: Number(payoutForm.employee_id), gross_amount: Number(payoutForm.gross_amount), location: payoutForm.location }, "Salary payout disbursed."); }}>
           <label>Employee<select required value={payoutForm.employee_id} onChange={(e) => setPayoutForm({ ...payoutForm, employee_id: e.target.value })}><option value="">Select employee</option>{employees.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
           <label>Gross wages to settle<input required type="number" min="0.01" step="0.01" value={payoutForm.gross_amount} onChange={(e) => setPayoutForm({ ...payoutForm, gross_amount: e.target.value })} /></label>
+          <label>Cash drawer<select required value={payoutForm.location} onChange={(e) => setPayoutForm({ ...payoutForm, location: e.target.value })}><option value="warehouse">Warehouse</option><option value="store">Store</option></select></label>
           <button type="submit">Disburse payout</button>
         </form></article>}
-        <article className="panel"><h2>Recent payouts</h2><DataTable headers={["Employee","Gross","Deductions","Net"]} rows={payouts.map((p) => [p.employee,`₱${p.gross_amount}`,`₱${p.advance_deduction}`,`₱${p.net_amount}`])} /></article>
+        <article className="panel"><h2>Recent payouts</h2><DataTable headers={["Employee","Gross","Deductions","Net","Location"]} rows={payouts.map((p) => [p.employee,`₱${p.gross_amount}`,`₱${p.advance_deduction}`,`₱${p.net_amount}`,p.location || "—"])} /></article>
       </div>
       {message && <p className="form-message" style={{ margin: "16px 0" }}>{message}</p>}
     </section>
@@ -544,7 +567,11 @@ function Operations({ user }: { user: User }) {
     if (tab === "damaged") body = { location: form.location || "warehouse", product_id: Number(form.product_id), quantity: Number(form.quantity), reason: form.reason, unit_cost: Number(form.unit_cost) };
     if (tab === "returns") body = { product_id: Number(form.product_id), quantity: Number(form.quantity), receipt_reference: form.receipt_reference };
     if (tab === "deliveries") body = { sale_id: Number(form.sale_id || 0), customer_name: form.customer_name, destination: form.destination, driver_name: form.driver_name, confirm: form.confirm === true };
-    if (tab === "shifts") body = { location: form.location || "store", actual_cash: Number(form.actual_cash), inventory_mismatch: Number(form.inventory_mismatch || 0) };
+    if (tab === "shifts") body = {
+      location: form.location || "store",
+      cash_counts: Object.fromEntries(CASH_DENOMINATIONS.map(({ key }) => [key, Number(form[`cash_${key}`] || 0)])),
+      inventory_mismatch: Number(form.inventory_mismatch || 0),
+    };
     if (tab === "expenses") body = { location: form.location || "store", purpose: form.purpose, amount: Number(form.amount) };
     try {
       await api<unknown>(endpoints[tab], { method, body: JSON.stringify(body) });
@@ -563,7 +590,7 @@ function Operations({ user }: { user: User }) {
   const headers: Record<OperationTab, string[]> = {
     customers: ["Name","Phone","Suki discount"], suppliers: user.role === "owner" ? ["Name","Contact","Actions"] : ["Name","Contact"], purchases: ["Supplier","Reference","Status","Cost"],
     returns: ["Location","Product","Quantity","Refund","Receipt ID"], damaged: ["Location","Product","Quantity","Cost"], deliveries: ["Customer","Destination","Driver","Status"],
-    shifts: ["Location","Expected","Actual","Status","Discrepancy"], expenses: ["Location","Purpose","Amount"]
+    shifts: ["Location","Expected","Actual","Cash denomination counts","Status","Discrepancy"], expenses: ["Location","Purpose","Amount"]
   };
   const rows = data.map((d) => {
     if (tab === "customers") return [d.name,d.phone,`${d.suki_discount}%`];
@@ -578,7 +605,7 @@ function Operations({ user }: { user: User }) {
     if (tab === "returns") return [d.location,d.product,d.quantity,`₱${d.refund_amount}`,d.receipt_reference];
     if (tab === "damaged") return [d.location,d.product,d.quantity,`₱${d.absorbed_cost}`];
     if (tab === "deliveries") return [d.customer_name,d.destination,d.driver_name,d.status];
-    if (tab === "shifts") return [d.location,`₱${d.expected_cash}`,`₱${d.actual_cash}`,d.status,`₱${d.cash_discrepancy}`];
+    if (tab === "shifts") return [d.location,`₱${d.expected_cash}`,`₱${d.actual_cash}`,JSON.stringify(d.cash_counts),d.status,`₱${d.cash_discrepancy}`];
     return [d.location,d.purpose,`₱${d.amount}`];
   });
   const input = (name: string, label: string, type = "text", options: SelectOption[] | null = null) => (
@@ -600,7 +627,11 @@ function Operations({ user }: { user: User }) {
           </>}
           {tab === "damaged" && <>{input("location","Location","text",[["warehouse","warehouse"],["store","store"]].map(([value,label]) => ({ value,label })))}{input("product_id","Product","text",products.map((p) => ({ value: p.id, label: p.name })))}{input("quantity","Quantity","number")}{input("reason","Reason")}{input("unit_cost","Unit cost","number")}</>}
           {tab === "deliveries" && <>{input("customer_name","Customer")}{input("destination","Destination")}{input("driver_name","Driver")}{input("sale_id","Sale ID","number")}<label><input type="checkbox" checked={form.confirm === true} onChange={(e) => setForm({ ...form, confirm: e.target.checked })} /> Confirm completed</label></>}
-          {tab === "shifts" && <>{input("location","Location","text",[["store","store"],["warehouse","warehouse"]].map(([value,label]) => ({ value,label })))}{input("actual_cash","Physical cash","number")}{input("inventory_mismatch","Inventory mismatch","number")}</>}
+          {tab === "shifts" && <>
+            {input("location","Location","text",[["store","store"],["warehouse","warehouse"]].map(([value,label]) => ({ value,label })))}
+            {CASH_DENOMINATIONS.map(({ key, label }) => <label key={key}>{label} count<input required type="number" min="0" step="1" value={String(form[`cash_${key}`] ?? "0")} onChange={(e) => setForm({ ...form, [`cash_${key}`]: e.target.value })} /></label>)}
+            {input("inventory_mismatch","Inventory mismatch","number")}
+          </>}
           {tab === "expenses" && <>{input("location","Location","text",[["store","store"],["warehouse","warehouse"]].map(([value,label]) => ({ value,label })))}{input("purpose","Purpose")}{input("amount","Amount","number")}</>}
           <button type="submit">Save record</button>
         </form>{message && <p className="form-message">{message}</p>}</article>

@@ -53,6 +53,7 @@ type Querier interface {
 	GetSaleReceiptProduct(ctx context.Context, arg GetSaleReceiptProductParams) (GetSaleReceiptProductRow, error)
 	GetStockTransferStatusForUpdate(ctx context.Context, id int64) (string, error)
 	GetStoreSaleProduct(ctx context.Context, productID int64) (GetStoreSaleProductRow, error)
+	GetTodayExpectedCash(ctx context.Context, location string) (float64, error)
 	GetTodayLocationExpenses(ctx context.Context, location string) (float64, error)
 	GetTodayLocationSales(ctx context.Context, location string) (float64, error)
 	GetTodaySales(ctx context.Context) (float64, error)

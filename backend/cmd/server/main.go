@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -197,6 +198,25 @@ func calculateBottleRefundCents(depositPerBottle int64, quantity int) (int64, er
 		return 0, fmt.Errorf("invalid bottle refund amounts")
 	}
 	return depositPerBottle * int64(quantity), nil
+}
+
+var cashDenominationCents = map[string]int64{
+	"1000": 100000, "500": 50000, "200": 20000, "100": 10000,
+	"50": 5000, "20": 2000, "10": 1000, "5": 500, "1": 100,
+	"0.25": 25, "0.10": 10, "0.05": 5, "0.01": 1,
+}
+
+func calculateCashCountCents(counts map[string]int64) (int64, error) {
+	const maxMoneyCents int64 = 999999999999
+	var total int64
+	for denomination, count := range counts {
+		value, ok := cashDenominationCents[denomination]
+		if !ok || count < 0 || count > (maxMoneyCents-total)/value {
+			return 0, fmt.Errorf("invalid cash denomination count")
+		}
+		total += count * value
+	}
+	return total, nil
 }
 
 func legacyHTTPHandler(handler http.HandlerFunc) gin.HandlerFunc {
@@ -1850,6 +1870,7 @@ func (s *Server) shifts(w http.ResponseWriter, r *http.Request) {
 				"actual_cash": shift.ActualCash, "status": shift.Status,
 				"cash_discrepancy":      shift.CashDiscrepancy,
 				"inventory_discrepancy": shift.InventoryDiscrepancy,
+				"cash_counts":           json.RawMessage(shift.CashCounts),
 				"opened_at":             shift.OpenedAt, "closed_at": shift.ClosedAt,
 			})
 		}
@@ -1858,42 +1879,82 @@ func (s *Server) shifts(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodPost {
 		var input struct {
-			Location          string  `json:"location"`
-			ActualCash        float64 `json:"actual_cash"`
-			InventoryMismatch float64 `json:"inventory_mismatch"`
+			Location          string           `json:"location"`
+			ActualCash        *float64         `json:"actual_cash"`
+			CashCounts        map[string]int64 `json:"cash_counts"`
+			InventoryMismatch float64          `json:"inventory_mismatch"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 			writeJSON(w, 400, map[string]string{"error": "invalid request"})
 			return
 		}
-		salesTotal, err := s.queries.GetTodayLocationSales(r.Context(), input.Location)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		if input.Location != "store" && input.Location != "warehouse" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid shift location"})
 			return
 		}
-		expenses, err := s.queries.GetTodayLocationExpenses(r.Context(), input.Location)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		claims, ok := claimsFromRequest(r, s.secret)
+		if !ok {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 			return
 		}
-		expected := salesTotal - expenses
-		cashDiff := input.ActualCash - expected
-		claims, _ := claimsFromRequest(r, s.secret)
+		if (claims.Role == "warehouse_cashier" && input.Location != "warehouse") ||
+			(claims.Role == "store_cashier" && input.Location != "store") {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "cashiers can only close their assigned location"})
+			return
+		}
+		expected, err := s.queries.GetTodayExpectedCash(r.Context(), input.Location)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not calculate expected cash"})
+			return
+		}
+		var actualCashCents int64
+		if input.CashCounts != nil {
+			actualCashCents, err = calculateCashCountCents(input.CashCounts)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "cash denomination counts are invalid"})
+				return
+			}
+		} else {
+			if input.ActualCash == nil || math.IsNaN(*input.ActualCash) || math.IsInf(*input.ActualCash, 0) || *input.ActualCash < 0 {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "actual cash or denomination counts are required"})
+				return
+			}
+			actualCashCents, err = parseCents(strconv.FormatFloat(*input.ActualCash, 'f', 2, 64))
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "actual cash is invalid"})
+				return
+			}
+		}
+		actualCash := float64(actualCashCents) / 100
+		cashCounts := []byte("{}")
+		if input.CashCounts != nil {
+			cashCounts, err = json.Marshal(input.CashCounts)
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not encode cash counts"})
+				return
+			}
+		}
+		cashDiff := actualCash - expected
 		status := "matched"
 		if cashDiff != 0 || input.InventoryMismatch != 0 {
 			status = "discrepancy"
 		}
 		id, err := s.queries.CreateShiftRecord(r.Context(), dbgen.CreateShiftRecordParams{
 			Location: input.Location, CashierID: claims.UserID, ExpectedCash: expected,
-			ActualCash: input.ActualCash, Status: status, CashDiscrepancy: cashDiff,
+			ActualCash: actualCash, Status: status, CashDiscrepancy: cashDiff,
 			InventoryDiscrepancy: input.InventoryMismatch,
+			CashCounts:           cashCounts,
 		})
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
 		s.audit(r, "closed", "shift", id, "shift reconciliation completed")
-		writeJSON(w, 201, map[string]any{"id": id, "expected_cash": expected, "actual_cash": input.ActualCash, "cash_discrepancy": cashDiff, "inventory_discrepancy": input.InventoryMismatch, "status": status})
+		writeJSON(w, 201, map[string]any{
+			"id": id, "expected_cash": expected, "actual_cash": actualCash,
+			"cash_counts": json.RawMessage(cashCounts), "cash_discrepancy": cashDiff,
+			"inventory_discrepancy": input.InventoryMismatch, "status": status,
+		})
 		return
 	}
 	writeJSON(w, 405, map[string]string{"error": "method not allowed"})
@@ -1915,7 +1976,8 @@ func (s *Server) advances(w http.ResponseWriter, r *http.Request) {
 				"repaid_amount": json.Number(advance.RepaidAmount),
 				"requested_by":  advance.RequestedBy, "approved_by": advance.ApprovedBy,
 				"disbursed_by": advance.DisbursedBy, "rejected_by": advance.RejectedBy,
-				"requested_at": advance.RequestedAt, "approved_at": advance.ApprovedAt,
+				"disbursement_location": advance.DisbursementLocation,
+				"requested_at":          advance.RequestedAt, "approved_at": advance.ApprovedAt,
 				"disbursed_at": advance.DisbursedAt, "rejected_at": advance.RejectedAt,
 				"rejection_reason": advance.RejectionReason,
 			})
@@ -2104,6 +2166,19 @@ func (s *Server) disburseAdvance(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "not allowed to disburse cash advances"})
 		return
 	}
+	var input struct {
+		Location string `json:"location"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&input); err != nil ||
+		(input.Location != "store" && input.Location != "warehouse") {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "cash disbursement location is required"})
+		return
+	}
+	if (claims.Role == "warehouse_cashier" && input.Location != "warehouse") ||
+		(claims.Role == "store_cashier" && input.Location != "store") {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "cashiers can only disburse advances from their assigned location"})
+		return
+	}
 	tx, err := s.db.Begin(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not start advance disbursement"})
@@ -2150,7 +2225,7 @@ func (s *Server) disburseAdvance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err = queries.MarkAdvanceDisbursed(r.Context(), dbgen.MarkAdvanceDisbursedParams{
-		ActorID: claims.UserID, ID: id,
+		ActorID: claims.UserID, Location: input.Location, ID: id,
 	}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record advance disbursement"})
 		return
@@ -2184,6 +2259,7 @@ func (s *Server) payroll(w http.ResponseWriter, r *http.Request) {
 				"advance_deduction": json.Number(payout.AdvanceDeduction),
 				"net_amount":        json.Number(payout.NetAmount),
 				"remaining_balance": json.Number(payout.RemainingBalance),
+				"location":          payout.Location,
 				"paid_at":           payout.PaidAt,
 			})
 		}
@@ -2203,6 +2279,7 @@ func (s *Server) payroll(w http.ResponseWriter, r *http.Request) {
 		var input struct {
 			EmployeeID int64       `json:"employee_id"`
 			Gross      json.Number `json:"gross_amount"`
+			Location   string      `json:"location"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&input); err != nil || input.EmployeeID <= 0 {
 			writeJSON(w, 400, map[string]string{"error": "invalid payout"})
@@ -2211,6 +2288,10 @@ func (s *Server) payroll(w http.ResponseWriter, r *http.Request) {
 		grossCents, err := parseCents(input.Gross.String())
 		if err != nil || grossCents <= 0 {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "gross payout must be a positive amount with at most two decimal places"})
+			return
+		}
+		if input.Location != "store" && input.Location != "warehouse" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "salary payout location is required"})
 			return
 		}
 		tx, err := s.db.Begin(r.Context())
@@ -2264,6 +2345,7 @@ func (s *Server) payroll(w http.ResponseWriter, r *http.Request) {
 		id, err := queries.CreatePayrollPayout(r.Context(), dbgen.CreatePayrollPayoutParams{
 			EmployeeID: input.EmployeeID, GrossCents: grossCents, DeductionCents: deductionCents,
 			NetCents: netCents, RemainingCents: remainingCents, ActorID: claims.UserID,
+			Location: input.Location,
 		})
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not create payroll payout"})
