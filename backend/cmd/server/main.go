@@ -21,7 +21,7 @@ import (
 
 type Server struct {
 	db      *pgxpool.Pool
-	queries *dbgen.Queries
+	queries dbgen.Querier
 	secret  []byte
 }
 
@@ -492,11 +492,26 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 		return
 	}
-	var todaySales, monthSales, stockUnits, advanceTotal float64
-	_ = s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(total),0) FROM sales WHERE created_at::date=CURRENT_DATE`).Scan(&todaySales)
-	_ = s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(total),0) FROM sales WHERE date_trunc('month',created_at)=date_trunc('month',CURRENT_DATE)`).Scan(&monthSales)
-	_ = s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(quantity),0) FROM inventory`).Scan(&stockUnits)
-	_ = s.db.QueryRow(r.Context(), `SELECT COALESCE(SUM(amount-repaid_amount),0) FROM advances WHERE status='disbursed'`).Scan(&advanceTotal)
+	todaySales, err := s.queries.GetTodaySales(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	monthSales, err := s.queries.GetMonthSales(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	stockUnits, err := s.queries.GetInventoryUnits(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	advanceTotal, err := s.queries.GetActiveAdvanceBalance(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"today_sales": todaySales, "month_sales": monthSales,
 		"stock_units": stockUnits, "active_advances": advanceTotal,

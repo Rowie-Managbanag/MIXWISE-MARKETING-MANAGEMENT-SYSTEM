@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -9,7 +11,17 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	dbgen "mixwise/backend/internal/db"
 )
+
+type dashboardQueryStub struct {
+	dbgen.Querier
+	err error
+}
+
+func (s dashboardQueryStub) GetTodaySales(context.Context) (float64, error) {
+	return 0, s.err
+}
 
 func signedOwnerRequest(t *testing.T, secret []byte) *http.Request {
 	t.Helper()
@@ -364,6 +376,16 @@ func TestLegacyHTTPHandlerSetsPathValue(t *testing.T) {
 	}
 	if gotID != "42" {
 		t.Fatalf("path value = %q, want 42", gotID)
+	}
+}
+
+func TestDashboardReturnsDatabaseError(t *testing.T) {
+	server := &Server{queries: dashboardQueryStub{err: errors.New("database unavailable")}}
+	recorder := httptest.NewRecorder()
+	server.dashboard(recorder, httptest.NewRequest(http.MethodGet, "/api/dashboard", nil))
+
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusInternalServerError)
 	}
 }
 

@@ -10,6 +10,10 @@ import (
 
 type Querier interface {
 	CreateProduct(ctx context.Context, arg CreateProductParams) error
+	GetActiveAdvanceBalance(ctx context.Context) (float64, error)
+	GetInventoryUnits(ctx context.Context) (float64, error)
+	GetMonthSales(ctx context.Context) (float64, error)
+	GetTodaySales(ctx context.Context) (float64, error)
 	ListActiveProducts(ctx context.Context) ([]ListActiveProductsRow, error)
 	UpdateProductPrices(ctx context.Context, arg UpdateProductPricesParams) error
 }
