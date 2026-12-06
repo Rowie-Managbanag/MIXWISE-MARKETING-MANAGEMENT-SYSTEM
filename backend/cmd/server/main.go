@@ -361,14 +361,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var user User
-	var hash string
-	err := s.db.QueryRow(r.Context(), `SELECT id, name, username, role, password_hash FROM users WHERE username=$1 AND active=true`, input.Username).
-		Scan(&user.ID, &user.Name, &user.Username, &user.Role, &hash)
-	if err != nil || bcrypt.CompareHashAndPassword([]byte(hash), []byte(input.Password)) != nil {
+	record, err := s.queries.GetUserForLogin(r.Context(), input.Username)
+	if err != nil || bcrypt.CompareHashAndPassword([]byte(record.PasswordHash), []byte(input.Password)) != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid username or password"})
 		return
 	}
+	user := User{ID: record.ID, Name: record.Name, Username: record.Username, Role: record.Role}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, Claims{
 		UserID: user.ID,
@@ -464,13 +462,12 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
-	var user User
-	err := s.db.QueryRow(r.Context(), `SELECT id,name,username,role FROM users WHERE id=$1 AND active=true`, claims.UserID).
-		Scan(&user.ID, &user.Name, &user.Username, &user.Role)
+	record, err := s.queries.GetActiveUser(r.Context(), claims.UserID)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
+	user := User{ID: record.ID, Name: record.Name, Username: record.Username, Role: record.Role}
 	writeJSON(w, http.StatusOK, user)
 }
 

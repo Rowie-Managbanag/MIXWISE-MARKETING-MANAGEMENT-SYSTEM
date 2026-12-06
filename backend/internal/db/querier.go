@@ -11,9 +11,11 @@ import (
 type Querier interface {
 	CreateProduct(ctx context.Context, arg CreateProductParams) error
 	GetActiveAdvanceBalance(ctx context.Context) (float64, error)
+	GetActiveUser(ctx context.Context, id int64) (GetActiveUserRow, error)
 	GetInventoryUnits(ctx context.Context) (float64, error)
 	GetMonthSales(ctx context.Context) (float64, error)
 	GetTodaySales(ctx context.Context) (float64, error)
+	GetUserForLogin(ctx context.Context, username string) (GetUserForLoginRow, error)
 	ListActiveCustomers(ctx context.Context) ([]ListActiveCustomersRow, error)
 	ListActiveProducts(ctx context.Context) ([]ListActiveProductsRow, error)
 	ListEmployees(ctx context.Context) ([]ListEmployeesRow, error)
