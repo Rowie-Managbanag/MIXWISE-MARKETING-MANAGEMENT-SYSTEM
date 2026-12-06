@@ -100,3 +100,58 @@ FROM bottle_returns br
 LEFT JOIN products p ON p.id = br.product_id
 ORDER BY br.created_at DESC
 LIMIT 100;
+
+-- name: LockSaleReceipt :one
+SELECT location, status
+FROM sales
+WHERE id = sqlc.arg(sale_id)::bigint
+FOR UPDATE;
+
+-- name: GetSaleReceiptProduct :one
+SELECT
+    SUM(si.quantity - si.returned_bottles)::bigint AS unreturned_quantity,
+    MAX(si.bottle_deposit)::text AS deposit_per_bottle
+FROM sale_items si
+WHERE si.sale_id = sqlc.arg(sale_id)::bigint
+  AND si.product_id = sqlc.arg(product_id)::bigint
+GROUP BY si.product_id;
+
+-- name: GetReturnedBottleQuantity :one
+SELECT COALESCE(SUM(quantity), 0)::bigint AS returned_quantity
+FROM bottle_returns
+WHERE sale_id = sqlc.arg(sale_id)::bigint
+  AND (product_id = sqlc.arg(product_id)::bigint OR product_id IS NULL);
+
+-- name: CreateBottleReturn :one
+INSERT INTO bottle_returns (
+    sale_id,
+    product_id,
+    location,
+    quantity,
+    deposit_amount,
+    refund_amount,
+    receipt_reference,
+    processed_by
+)
+VALUES (
+    sqlc.arg(sale_id)::bigint,
+    sqlc.arg(product_id)::bigint,
+    sqlc.arg(location),
+    sqlc.arg(quantity)::bigint::integer,
+    sqlc.arg(refund_cents)::bigint::numeric / 100,
+    sqlc.arg(refund_cents)::bigint::numeric / 100,
+    sqlc.arg(receipt_reference)::text,
+    sqlc.arg(processed_by)::bigint
+)
+RETURNING id;
+
+-- name: AddEmptyBottleInventory :exec
+INSERT INTO inventory (location, product_id, quantity, empty_bottles)
+VALUES (
+    sqlc.arg(location),
+    sqlc.arg(product_id)::bigint,
+    0,
+    sqlc.arg(quantity)::bigint::integer
+)
+ON CONFLICT (location, product_id)
+DO UPDATE SET empty_bottles = inventory.empty_bottles + EXCLUDED.empty_bottles;

@@ -9,10 +9,12 @@ import (
 )
 
 type Querier interface {
+	AddEmptyBottleInventory(ctx context.Context, arg AddEmptyBottleInventoryParams) error
 	AddStockTransferItem(ctx context.Context, arg AddStockTransferItemParams) (int64, error)
 	AddStoreInventory(ctx context.Context, arg AddStoreInventoryParams) error
 	AddWarehouseInventory(ctx context.Context, arg AddWarehouseInventoryParams) error
 	CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) error
+	CreateBottleReturn(ctx context.Context, arg CreateBottleReturnParams) (int64, error)
 	CreateCustomer(ctx context.Context, arg CreateCustomerParams) (int64, error)
 	CreateDelivery(ctx context.Context, arg CreateDeliveryParams) (int64, error)
 	CreateEmployee(ctx context.Context, arg CreateEmployeeParams) error
@@ -38,6 +40,8 @@ type Querier interface {
 	GetReportProductMovement(ctx context.Context, arg GetReportProductMovementParams) ([]GetReportProductMovementRow, error)
 	GetReportPurchaseCost(ctx context.Context, arg GetReportPurchaseCostParams) (float64, error)
 	GetReportSales(ctx context.Context, arg GetReportSalesParams) (float64, error)
+	GetReturnedBottleQuantity(ctx context.Context, arg GetReturnedBottleQuantityParams) (int64, error)
+	GetSaleReceiptProduct(ctx context.Context, arg GetSaleReceiptProductParams) (GetSaleReceiptProductRow, error)
 	GetStockTransferStatusForUpdate(ctx context.Context, id int64) (string, error)
 	GetStoreSaleProduct(ctx context.Context, productID int64) (GetStoreSaleProductRow, error)
 	GetTodayLocationExpenses(ctx context.Context, location string) (float64, error)
@@ -62,6 +66,7 @@ type Querier interface {
 	ListSuppliers(ctx context.Context) ([]ListSuppliersRow, error)
 	ListUsers(ctx context.Context) ([]ListUsersRow, error)
 	LoadStockTransferItems(ctx context.Context, transferID int64) ([]LoadStockTransferItemsRow, error)
+	LockSaleReceipt(ctx context.Context, saleID int64) (LockSaleReceiptRow, error)
 	MarkStockTransferReceived(ctx context.Context, arg MarkStockTransferReceivedParams) error
 	MarkStockTransferReleased(ctx context.Context, arg MarkStockTransferReleasedParams) error
 	RecordAttendance(ctx context.Context, employeeID int64) error

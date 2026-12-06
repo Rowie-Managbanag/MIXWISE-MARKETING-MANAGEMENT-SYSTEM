@@ -1590,9 +1590,9 @@ func (s *Server) bottleReturns(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer tx.Rollback(r.Context())
-		var location, status string
-		err = tx.QueryRow(r.Context(), `SELECT location,status FROM sales WHERE id=$1 FOR UPDATE`, saleID).Scan(&location, &status)
-		if err == pgx.ErrNoRows {
+		queries := dbgen.New(tx)
+		receipt, err := queries.LockSaleReceipt(r.Context(), saleID)
+		if errors.Is(err, pgx.ErrNoRows) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "receipt not found"})
 			return
 		}
@@ -1600,27 +1600,22 @@ func (s *Server) bottleReturns(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not validate receipt"})
 			return
 		}
-		if status != "completed" {
+		if receipt.Status != "completed" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "receipt is not for a completed sale"})
 			return
 		}
-		if location == "store" && claims.Role == "warehouse_cashier" {
+		if receipt.Location == "store" && claims.Role == "warehouse_cashier" {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "warehouse cashier cannot refund store sales"})
 			return
 		}
-		if location == "warehouse" && claims.Role == "store_cashier" {
+		if receipt.Location == "warehouse" && claims.Role == "store_cashier" {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "store cashier cannot refund warehouse sales"})
 			return
 		}
-		var sold int
-		var depositText string
-		err = tx.QueryRow(r.Context(), `
-			SELECT SUM(si.quantity-si.returned_bottles),MAX(si.bottle_deposit)::text
-			FROM sale_items si
-			WHERE si.sale_id=$1 AND si.product_id=$2
-			GROUP BY si.product_id
-		`, saleID, input.ProductID).Scan(&sold, &depositText)
-		if err == pgx.ErrNoRows {
+		product, err := queries.GetSaleReceiptProduct(r.Context(), dbgen.GetSaleReceiptProductParams{
+			SaleID: saleID, ProductID: input.ProductID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "product is not on this receipt"})
 			return
 		}
@@ -1628,22 +1623,19 @@ func (s *Server) bottleReturns(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not validate receipt items"})
 			return
 		}
-		depositPerBottleCents, err := parseCents(depositText)
+		depositPerBottleCents, err := parseCents(product.DepositPerBottle)
 		if err != nil || depositPerBottleCents <= 0 {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "receipt has no refundable bottle deposit for this product"})
 			return
 		}
-		var alreadyReturned int
-		err = tx.QueryRow(r.Context(), `
-			SELECT COALESCE(SUM(quantity),0)
-			FROM bottle_returns
-			WHERE sale_id=$1 AND (product_id=$2 OR product_id IS NULL)
-		`, saleID, input.ProductID).Scan(&alreadyReturned)
+		alreadyReturned, err := queries.GetReturnedBottleQuantity(r.Context(), dbgen.GetReturnedBottleQuantityParams{
+			SaleID: saleID, ProductID: input.ProductID,
+		})
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not check previous bottle returns"})
 			return
 		}
-		if !validBottleReturnQuantity(input.Quantity, sold, alreadyReturned) {
+		if !validBottleReturnQuantity(input.Quantity, int(product.UnreturnedQuantity), int(alreadyReturned)) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "return quantity exceeds the unreturned bottles on this receipt"})
 			return
 		}
@@ -1652,29 +1644,25 @@ func (s *Server) bottleReturns(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid bottle refund amount"})
 			return
 		}
-		var id int64
-		err = tx.QueryRow(r.Context(), `
-			INSERT INTO bottle_returns(sale_id,product_id,location,quantity,deposit_amount,refund_amount,receipt_reference,processed_by)
-			VALUES($1,$2,$3,$4,$5::numeric/100,$5::numeric/100,$6,$7)
-			RETURNING id
-		`, saleID, input.ProductID, location, input.Quantity, refundCents, strconv.FormatInt(saleID, 10), claims.UserID).Scan(&id)
+		id, err := queries.CreateBottleReturn(r.Context(), dbgen.CreateBottleReturnParams{
+			SaleID: saleID, ProductID: input.ProductID, Location: receipt.Location,
+			Quantity: int64(input.Quantity), RefundCents: refundCents,
+			ReceiptReference: strconv.FormatInt(saleID, 10), ProcessedBy: claims.UserID,
+		})
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record bottle return"})
 			return
 		}
-		if _, err = tx.Exec(r.Context(), `
-			INSERT INTO inventory(location,product_id,quantity,empty_bottles)
-			VALUES($1,$2,0,$3)
-			ON CONFLICT(location,product_id)
-			DO UPDATE SET empty_bottles=inventory.empty_bottles+EXCLUDED.empty_bottles
-		`, location, input.ProductID, input.Quantity); err != nil {
+		if err = queries.AddEmptyBottleInventory(r.Context(), dbgen.AddEmptyBottleInventoryParams{
+			Location: receipt.Location, ProductID: input.ProductID, Quantity: int64(input.Quantity),
+		}); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update empty bottle inventory"})
 			return
 		}
-		if _, err = tx.Exec(r.Context(), `
-			INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details)
-			VALUES($1,'processed','bottle_return',$2,'receipt-validated bottle deposit refund')
-		`, claims.UserID, id); err != nil {
+		if err = queries.CreateAuditLog(r.Context(), dbgen.CreateAuditLogParams{
+			ActorID: claims.UserID, Action: "processed", EntityType: "bottle_return",
+			EntityID: id, Details: "receipt-validated bottle deposit refund",
+		}); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not record bottle return audit"})
 			return
 		}

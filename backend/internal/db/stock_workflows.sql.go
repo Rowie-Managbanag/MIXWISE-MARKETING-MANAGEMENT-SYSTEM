@@ -11,6 +11,29 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addEmptyBottleInventory = `-- name: AddEmptyBottleInventory :exec
+INSERT INTO inventory (location, product_id, quantity, empty_bottles)
+VALUES (
+    $1,
+    $2::bigint,
+    0,
+    $3::bigint::integer
+)
+ON CONFLICT (location, product_id)
+DO UPDATE SET empty_bottles = inventory.empty_bottles + EXCLUDED.empty_bottles
+`
+
+type AddEmptyBottleInventoryParams struct {
+	Location  string `json:"location"`
+	ProductID int64  `json:"product_id"`
+	Quantity  int64  `json:"quantity"`
+}
+
+func (q *Queries) AddEmptyBottleInventory(ctx context.Context, arg AddEmptyBottleInventoryParams) error {
+	_, err := q.db.Exec(ctx, addEmptyBottleInventory, arg.Location, arg.ProductID, arg.Quantity)
+	return err
+}
+
 const addStockTransferItem = `-- name: AddStockTransferItem :one
 INSERT INTO stock_transfer_items (transfer_id, product_id, quantity)
 SELECT $1::bigint, id, $2::bigint::integer
@@ -50,6 +73,55 @@ func (q *Queries) AddStoreInventory(ctx context.Context, arg AddStoreInventoryPa
 	return err
 }
 
+const createBottleReturn = `-- name: CreateBottleReturn :one
+INSERT INTO bottle_returns (
+    sale_id,
+    product_id,
+    location,
+    quantity,
+    deposit_amount,
+    refund_amount,
+    receipt_reference,
+    processed_by
+)
+VALUES (
+    $1::bigint,
+    $2::bigint,
+    $3,
+    $4::bigint::integer,
+    $5::bigint::numeric / 100,
+    $5::bigint::numeric / 100,
+    $6::text,
+    $7::bigint
+)
+RETURNING id
+`
+
+type CreateBottleReturnParams struct {
+	SaleID           int64  `json:"sale_id"`
+	ProductID        int64  `json:"product_id"`
+	Location         string `json:"location"`
+	Quantity         int64  `json:"quantity"`
+	RefundCents      int64  `json:"refund_cents"`
+	ReceiptReference string `json:"receipt_reference"`
+	ProcessedBy      int64  `json:"processed_by"`
+}
+
+func (q *Queries) CreateBottleReturn(ctx context.Context, arg CreateBottleReturnParams) (int64, error) {
+	row := q.db.QueryRow(ctx, createBottleReturn,
+		arg.SaleID,
+		arg.ProductID,
+		arg.Location,
+		arg.Quantity,
+		arg.RefundCents,
+		arg.ReceiptReference,
+		arg.ProcessedBy,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const createStockTransfer = `-- name: CreateStockTransfer :one
 INSERT INTO stock_transfers (source_location, destination_location, status, requested_by)
 VALUES ('warehouse', 'store', 'requested', $1::bigint)
@@ -61,6 +133,52 @@ func (q *Queries) CreateStockTransfer(ctx context.Context, requestedBy int64) (i
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const getReturnedBottleQuantity = `-- name: GetReturnedBottleQuantity :one
+SELECT COALESCE(SUM(quantity), 0)::bigint AS returned_quantity
+FROM bottle_returns
+WHERE sale_id = $1::bigint
+  AND (product_id = $2::bigint OR product_id IS NULL)
+`
+
+type GetReturnedBottleQuantityParams struct {
+	SaleID    int64 `json:"sale_id"`
+	ProductID int64 `json:"product_id"`
+}
+
+func (q *Queries) GetReturnedBottleQuantity(ctx context.Context, arg GetReturnedBottleQuantityParams) (int64, error) {
+	row := q.db.QueryRow(ctx, getReturnedBottleQuantity, arg.SaleID, arg.ProductID)
+	var returned_quantity int64
+	err := row.Scan(&returned_quantity)
+	return returned_quantity, err
+}
+
+const getSaleReceiptProduct = `-- name: GetSaleReceiptProduct :one
+SELECT
+    SUM(si.quantity - si.returned_bottles)::bigint AS unreturned_quantity,
+    MAX(si.bottle_deposit)::text AS deposit_per_bottle
+FROM sale_items si
+WHERE si.sale_id = $1::bigint
+  AND si.product_id = $2::bigint
+GROUP BY si.product_id
+`
+
+type GetSaleReceiptProductParams struct {
+	SaleID    int64 `json:"sale_id"`
+	ProductID int64 `json:"product_id"`
+}
+
+type GetSaleReceiptProductRow struct {
+	UnreturnedQuantity int64  `json:"unreturned_quantity"`
+	DepositPerBottle   string `json:"deposit_per_bottle"`
+}
+
+func (q *Queries) GetSaleReceiptProduct(ctx context.Context, arg GetSaleReceiptProductParams) (GetSaleReceiptProductRow, error) {
+	row := q.db.QueryRow(ctx, getSaleReceiptProduct, arg.SaleID, arg.ProductID)
+	var i GetSaleReceiptProductRow
+	err := row.Scan(&i.UnreturnedQuantity, &i.DepositPerBottle)
+	return i, err
 }
 
 const getStockTransferStatusForUpdate = `-- name: GetStockTransferStatusForUpdate :one
@@ -247,6 +365,25 @@ func (q *Queries) LoadStockTransferItems(ctx context.Context, transferID int64) 
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockSaleReceipt = `-- name: LockSaleReceipt :one
+SELECT location, status
+FROM sales
+WHERE id = $1::bigint
+FOR UPDATE
+`
+
+type LockSaleReceiptRow struct {
+	Location string `json:"location"`
+	Status   string `json:"status"`
+}
+
+func (q *Queries) LockSaleReceipt(ctx context.Context, saleID int64) (LockSaleReceiptRow, error) {
+	row := q.db.QueryRow(ctx, lockSaleReceipt, saleID)
+	var i LockSaleReceiptRow
+	err := row.Scan(&i.Location, &i.Status)
+	return i, err
 }
 
 const markStockTransferReceived = `-- name: MarkStockTransferReceived :exec
